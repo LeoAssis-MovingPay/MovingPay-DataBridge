@@ -194,11 +194,15 @@ export const verificarEdiDoDia = cache(async (dataRef: string, customerId?: numb
   const customerIds = [...new Set(vinculos.map((r) => Number(r.customers_id)))];
   const codigosUnicos = [...new Set(vinculos.map((r) => Number(r.codigo_adquirente)))];
 
-  const nomesRows = await query<{ code: number; name: string }>(
-    `SELECT code, name FROM acquirer_list WHERE code IN (?)`,
-    [codigosUnicos],
-  );
+  const [nomesRows, empresas] = await Promise.all([
+    query<{ code: number; name: string }>(`SELECT code, name FROM acquirer_list WHERE code IN (?)`, [codigosUnicos]),
+    queryAuth<{ id: number; razao_social: string | null }>(
+      `SELECT id, razao_social FROM empresas WHERE id IN (?)`,
+      [customerIds],
+    ),
+  ]);
   const nomes = new Map(nomesRows.map((r) => [Number(r.code), String(r.name ?? "")]));
+  const nomesEmpresa = new Map(empresas.map((e) => [Number(e.id), e.razao_social ?? null]));
 
   const edisPorCustomer = montarEdisEsperados(
     vinculos.map((v) => ({
@@ -233,38 +237,38 @@ export const verificarEdiDoDia = cache(async (dataRef: string, customerId?: numb
       if (chave) recebidos.add(chave);
     }
 
-    const limiteInferior = `${somarDias(dataRef, -89)} 03:00:00`;
-    const ultimos = await queryAuth<{ customers_id: number; referencia: string; ultimo_recebido: string }>(
-      `SELECT customers_id, referencia, MAX(created_at) AS ultimo_recebido
-       FROM arquivos
-       WHERE customers_id IN (?)
-         AND (${likes})
-         AND created_at >= ?
-         AND deleted_at IS NULL
-       GROUP BY customers_id, referencia`,
-      [customerIds, ...likeParams, limiteInferior],
+    const faltandoIds = customerIds.filter((cid) =>
+      (edisPorCustomer.get(cid) ?? []).some((ref) => {
+        if (recebidos.has(`${cid}|${ref}`)) return false;
+        if (isFds && EDI_SEM_FDS.includes(ref)) return false;
+        return true;
+      }),
     );
 
-    for (const row of ultimos) {
-      const chave = chaveRecebido(Number(row.customers_id), String(row.referencia ?? ""), ediRefs);
-      if (!chave) continue;
-      const data = String(row.ultimo_recebido ?? "");
-      if (!ultimoRecebido.has(chave) || data > (ultimoRecebido.get(chave) ?? "")) {
-        ultimoRecebido.set(chave, data);
+    if (faltandoIds.length) {
+      const ultimos = await queryAuth<{ customers_id: number; referencia: string; ultimo_recebido: string }>(
+        `SELECT customers_id, referencia, MAX(created_at) AS ultimo_recebido
+         FROM arquivos
+         WHERE customers_id IN (?)
+           AND (${likes})
+           AND created_at >= ?
+           AND deleted_at IS NULL
+         GROUP BY customers_id, referencia`,
+        [faltandoIds, ...likeParams, `${somarDias(dataRef, -89)} 03:00:00`],
+      );
+
+      for (const row of ultimos) {
+        const chave = chaveRecebido(Number(row.customers_id), String(row.referencia ?? ""), ediRefs);
+        if (!chave) continue;
+        const data = String(row.ultimo_recebido ?? "");
+        if (!ultimoRecebido.has(chave) || data > (ultimoRecebido.get(chave) ?? "")) {
+          ultimoRecebido.set(chave, data);
+        }
       }
     }
   }
 
   const pendencias = identificarPendencias(customerIds, edisPorCustomer, recebidos, ultimoRecebido, isFds);
-
-  const idsNome = [...new Set([...customerIds, ...pendencias.map((p) => p.customerId)])];
-  const empresas = idsNome.length
-    ? await queryAuth<{ id: number; razao_social: string | null }>(
-        `SELECT id, razao_social FROM empresas WHERE id IN (?)`,
-        [idsNome],
-      )
-    : [];
-  const nomesEmpresa = new Map(empresas.map((e) => [Number(e.id), e.razao_social ?? null]));
   for (const pendencia of pendencias) {
     pendencia.empresa = nomesEmpresa.get(pendencia.customerId) ?? null;
   }

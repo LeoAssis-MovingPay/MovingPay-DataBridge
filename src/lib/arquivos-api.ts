@@ -1,10 +1,6 @@
 import { connection } from "next/server";
 import { cache } from "react";
-import {
-  claimsParaDiagnostico,
-  getBackofficeSessao,
-  tokenEhMtls,
-} from "@/lib/backoffice-token";
+import { claimsParaDiagnostico, getBackofficeSessao } from "@/lib/backoffice-token";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
 import { fetchComMtls, mtlsPronto } from "@/lib/mtls-fetch";
 import { ehArquivoVazio, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
@@ -49,16 +45,6 @@ function customerId(claim?: string | number): string | undefined {
   if (envId) return envId;
   if (claim != null && String(claim).length) return String(claim);
   return undefined;
-}
-
-async function ipSaida(): Promise<string> {
-  try {
-    const resposta = await fetch("https://api.ipify.org?format=json", { cache: "no-store" });
-    const json = (await resposta.json()) as { ip?: string };
-    return json.ip ?? "?";
-  } catch {
-    return "?";
-  }
 }
 
 function numero(valor: unknown): number | null {
@@ -141,21 +127,8 @@ async function pagina(dia: string, page: number): Promise<{ linhas: ArquivoApi[]
   const corpo = resposta.text;
   if (resposta.status < 200 || resposta.status >= 300) {
     if (resposta.status === 401) {
-      const ip = await ipSaida();
-      const borda = Object.entries(resposta.headers)
-        .map(([k, v]) => `${k}=${v}`)
-        .join(" ");
-      const audOk = tokenEhMtls(sessao.claims)
-        ? "JWT com audience mTLS"
-        : "JWT sem audience api-subacquirer-mtls (o client B2B precisa do mapper KC_AUDIENCE)";
       throw new ArquivosApiError(
-        [
-          `API 401 apos o mTLS (certificado apresentado). Pedido ao suporte: liberar IP ${ip} no certificado CN=39275231000143 / client b2b-39275231000143-owner-marcos (Manager > certificados > whitelist_ips).`,
-          audOk,
-          claimsParaDiagnostico(sessao.claims),
-          borda || "sem headers de borda",
-          `Status 401: ${corpo.slice(0, 180)}`,
-        ].join(" "),
+        `API 401 em GET /api/v3/arquivos. Usando o banco. ${claimsParaDiagnostico(sessao.claims)}`,
         401,
       );
     }
@@ -257,3 +230,22 @@ export const listarArquivosBanco = cache(async (dia: string, customerId?: number
     return rows.map(mapear).filter((a) => ehArquivoEdi(a.referencia, a.arquivo) && !ehArquivoVazio(a.situacao));
   }
 });
+
+let api401Ate = 0;
+
+export async function listarArquivosDoDia(
+  dia: string,
+  customerId?: number,
+): Promise<{ arquivos: ArquivoApi[]; doBanco: boolean; erroApi: ArquivosApiError | null }> {
+  if (Date.now() < api401Ate) {
+    return { arquivos: await listarArquivosBanco(dia, customerId), doBanco: true, erroApi: null };
+  }
+
+  try {
+    return { arquivos: await listarArquivosApi(dia, customerId), doBanco: false, erroApi: null };
+  } catch (erro) {
+    if (!(erro instanceof ArquivosApiError)) throw erro;
+    if (erro.status === 401) api401Ate = Date.now() + 10 * 60_000;
+    return { arquivos: await listarArquivosBanco(dia, customerId), doBanco: true, erroApi: erro };
+  }
+}

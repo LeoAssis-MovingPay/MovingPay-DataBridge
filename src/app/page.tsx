@@ -1,20 +1,16 @@
 import Link from "next/link";
-import {
-  listarArquivosApi,
-  listarArquivosBanco,
-  ArquivosApiError,
-  type ArquivoApi,
-} from "@/lib/arquivos-api";
+import { listarArquivosDoDia, type ArquivoApi } from "@/lib/arquivos-api";
 import { montarDashboardEdi, relativa } from "@/lib/dashboard-edi";
 import { DbUnavailableError } from "@/lib/db";
 import { diaAnteriorSaoPaulo } from "@/lib/edi";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 import { AlertaDia } from "@/components/AlertaDia";
-import { CardSub, Consolidado, TabelaArquivos, TabelaPendencias } from "@/components/DashboardEdi";
+import { BlocoVendas } from "@/components/BlocoVendas";
+import { CardSub, Consolidado, LeituraDia, TabelaArquivos, TabelaExcecao, TabelaPendencias } from "@/components/DashboardEdi";
 import { GraficosEdi } from "@/components/GraficosEdi";
 import { FiltrosEdi } from "@/components/FiltrosEdi";
 import { ReprocessarEdi } from "@/components/ReprocessarEdi";
-import { contarCandidatosReprocesso } from "@/lib/reprocessar-edi";
+import { listarNaoConciliadas, montarVendas, type VendaNaoConciliada } from "@/lib/vendas";
 
 export const metadata = {
   title: "Dashboard EDI — MovingPay DataBridge",
@@ -49,6 +45,15 @@ function PainelBanco({ erro }: { erro: DbUnavailableError }) {
   );
 }
 
+async function seguro<T>(p: Promise<T>, fallback: T): Promise<{ valor: T; erro: DbUnavailableError | null }> {
+  try {
+    return { valor: await p, erro: null };
+  } catch (e) {
+    if (e instanceof DbUnavailableError) return { valor: fallback, erro: e };
+    throw e;
+  }
+}
+
 export default async function Page({ searchParams }: PageProps<"/">) {
   const params = await searchParams;
   const diaParam = typeof params.data === "string" ? params.data : undefined;
@@ -56,48 +61,23 @@ export default async function Page({ searchParams }: PageProps<"/">) {
   const customerParam = typeof params.customer === "string" ? params.customer : undefined;
   const customerId = customerParam && /^\d+$/.test(customerParam) ? Number(customerParam) : undefined;
 
-  let erro: DbUnavailableError | null = null;
-  let arquivos: ArquivoApi[] = [];
-  let erroApi: ArquivosApiError | null = null;
-  let arquivosDoBanco = false;
-  let subadquirentes: Subadquirente[] = [];
-  let dashboard: Awaited<ReturnType<typeof montarDashboardEdi>> | null = null;
+  const [subsR, dashR, arqsR, vendasR, pendentesR] = await Promise.all([
+    seguro(listarSubadquirentes(), [] as Subadquirente[]),
+    seguro(montarDashboardEdi(dia, customerId), null),
+    seguro(listarArquivosDoDia(dia, customerId), {
+      arquivos: [] as ArquivoApi[],
+      doBanco: true,
+      erroApi: null,
+    }),
+    seguro(montarVendas({ dia, customerId }), null),
+    seguro(customerId ? listarNaoConciliadas({ dia, customerId }) : Promise.resolve([] as VendaNaoConciliada[]), [] as VendaNaoConciliada[]),
+  ]);
 
-  try {
-    subadquirentes = await listarSubadquirentes();
-  } catch (e) {
-    if (!(e instanceof DbUnavailableError)) throw e;
-  }
-
-  try {
-    dashboard = await montarDashboardEdi(dia, customerId);
-  } catch (e) {
-    if (e instanceof DbUnavailableError) erro = e;
-    else throw e;
-  }
-
-  try {
-    arquivos = await listarArquivosApi(dia, customerId);
-  } catch (e) {
-    if (e instanceof ArquivosApiError) {
-      erroApi = e;
-      try {
-        arquivos = await listarArquivosBanco(dia, customerId);
-        arquivosDoBanco = true;
-      } catch (banco) {
-        if (!(banco instanceof DbUnavailableError)) throw banco;
-      }
-    } else {
-      throw e;
-    }
-  }
-
-  let previstosErro = 0;
-  try {
-    previstosErro = await contarCandidatosReprocesso(dia, customerId);
-  } catch (e) {
-    if (!(e instanceof DbUnavailableError)) throw e;
-  }
+  const erro = dashR.erro ?? subsR.erro ?? arqsR.erro;
+  const subadquirentes = subsR.valor;
+  const dashboard = dashR.valor;
+  const { arquivos, doBanco: arquivosDoBanco, erroApi } = arqsR.valor;
+  const previstosErro = dashboard?.consolidado.arquivosComErro ?? 0;
 
   const escolhido = customerId ? subadquirentes.find((s) => s.id === customerId) : undefined;
   const agora = new Date();
@@ -133,8 +113,10 @@ export default async function Page({ searchParams }: PageProps<"/">) {
                 }))}
             />
           )}
+          <LeituraDia consolidado={dashboard.consolidado} />
           <Consolidado consolidado={dashboard.consolidado} />
-          <GraficosEdi cards={dashboard.cards} consolidado={dashboard.consolidado} dia={dia} />
+          <GraficosEdi serie={dashboard.serie7d} dia={dia} />
+          {customerId ? null : <TabelaExcecao cards={dashboard.cards} dia={dia} />}
 
           {customerId ? (
             dashboard.cards.length === 0 ? (
@@ -162,6 +144,16 @@ export default async function Page({ searchParams }: PageProps<"/">) {
             <TabelaPendencias pendencias={dashboard.verificacao.pendencias} />
           </section>
         </>
+      ) : null}
+
+      {vendasR.valor ? (
+        <BlocoVendas
+          dia={dia}
+          customerId={customerId}
+          consolidado={vendasR.valor.consolidado}
+          linhas={vendasR.valor.linhas}
+          pendentes={pendentesR.valor}
+        />
       ) : null}
 
       <section className="bloco">

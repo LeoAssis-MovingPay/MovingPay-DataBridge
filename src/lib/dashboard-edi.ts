@@ -1,7 +1,9 @@
 import { connection } from "next/server";
 import { cache } from "react";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
+import { memoTtl } from "@/lib/memo";
 import { rotuloSituacao, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
+import { somarDias } from "@/lib/edi";
 import { verificarEdiDoDia, type VerificacaoEdi } from "@/lib/verificar-edi";
 
 export type StatusCard = "operacional" | "atencao" | "falha";
@@ -31,6 +33,13 @@ export type ConsolidadoEdi = {
   arquivosComErro: number;
   pendentes: number;
   taxaSucesso: number;
+  vsOntem: { concluidos: number; erros: number };
+};
+
+export type PontoSerieEdi = {
+  dia: string;
+  concluidos: number;
+  erros: number;
 };
 
 type StatArquivo = {
@@ -191,10 +200,106 @@ async function statsArquivos(dia: string, customerId?: number): Promise<Map<numb
   }
 }
 
-export const montarDashboardEdi = cache(async (dia: string, customerId?: number) => {
+type PontoStat = {
+  dia: string;
+  id: number;
+  concluidos: number;
+  erros: number;
+};
+
+async function statsSerie(dia: string, customerId?: number): Promise<PontoStat[]> {
+  const inicio = `${somarDias(dia, -6)} 00:00:00`;
+  const fim = `${dia} 23:59:59`;
+  const filtro = customerId ? "AND a.customers_id = ?" : "";
+  const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
+
+  try {
+    const rows = await queryAuth<{
+      dia: string;
+      id: number;
+      concluidos: number;
+      erros: number;
+    }>(
+      `SELECT
+         DATE_FORMAT(a.created_at, '%Y-%m-%d') AS dia,
+         a.customers_id AS id,
+         SUM(CASE
+           WHEN a.processado = 1 THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) IN ('concluido', 'concluído', 'sucesso') THEN 1
+           ELSE 0
+         END) AS concluidos,
+         SUM(CASE
+           WHEN a.processado = 4 THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) = 'file_not_found' THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) LIKE '%erro%' THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) LIKE '%fail%' THEN 1
+           ELSE 0
+         END) AS erros
+       FROM arquivos a
+       WHERE a.deleted_at IS NULL
+         AND LEFT(a.referencia, 4) = 'EDI_'
+         AND ${SQL_SEM_VAZIO}
+         AND a.created_at >= ?
+         AND a.created_at <= ?
+         ${filtro}
+       GROUP BY DATE_FORMAT(a.created_at, '%Y-%m-%d'), a.customers_id`,
+      params,
+    );
+    return rows.map((r) => ({
+      dia: String(r.dia).slice(0, 10),
+      id: Number(r.id),
+      concluidos: Number(r.concluidos) || 0,
+      erros: Number(r.erros) || 0,
+    }));
+  } catch (erro) {
+    if (codigoMysql(erro) !== "ER_BAD_FIELD_ERROR") throw erro;
+    const rows = await queryAuth<{ dia: string; id: number; total: number }>(
+      `SELECT DATE_FORMAT(a.created_at, '%Y-%m-%d') AS dia, a.customers_id AS id, COUNT(*) AS total
+       FROM arquivos a
+       WHERE a.deleted_at IS NULL
+         AND LEFT(a.referencia, 4) = 'EDI_'
+         AND a.created_at >= ?
+         AND a.created_at <= ?
+         ${filtro}
+       GROUP BY DATE_FORMAT(a.created_at, '%Y-%m-%d'), a.customers_id`,
+      params,
+    );
+    return rows.map((r) => ({
+      dia: String(r.dia).slice(0, 10),
+      id: Number(r.id),
+      concluidos: Number(r.total) || 0,
+      erros: 0,
+    }));
+  }
+}
+
+function serieDosCards(dia: string, pontos: PontoStat[], ids: number[]): PontoSerieEdi[] {
+  const set = new Set(ids);
+  const porDia = new Map<string, { concluidos: number; erros: number }>();
+  for (const p of pontos) {
+    if (!set.has(p.id)) continue;
+    const acc = porDia.get(p.dia) ?? { concluidos: 0, erros: 0 };
+    acc.concluidos += p.concluidos;
+    acc.erros += p.erros;
+    porDia.set(p.dia, acc);
+  }
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = somarDias(dia, i - 6);
+    return { dia: d, ...(porDia.get(d) ?? { concluidos: 0, erros: 0 }) };
+  });
+}
+
+async function montarDashboardEdiInterno(dia: string, customerId?: number) {
   await connection();
-  const verificacao: VerificacaoEdi = await verificarEdiDoDia(dia, customerId);
-  const stats = await statsArquivos(dia, customerId);
+  const [verificacao, stats, pontosSerie]: [
+    VerificacaoEdi,
+    Awaited<ReturnType<typeof statsArquivos>>,
+    PontoStat[],
+  ] = await Promise.all([
+    verificarEdiDoDia(dia, customerId),
+    statsArquivos(dia, customerId),
+    statsSerie(dia, customerId),
+  ]);
 
   const cards: CardSubadquirente[] = verificacao.clientes.map((cliente) => {
     const stat = stats.get(cliente.customerId);
@@ -231,6 +336,9 @@ export const montarDashboardEdi = cache(async (dia: string, customerId?: number)
   const arquivosComErro = cards.reduce((s, c) => s + c.falhas, 0);
   const pendentes = cards.reduce((s, c) => s + c.pendentes, 0);
   const den = concluidos + arquivosComErro;
+  const ids = cards.map((c) => c.id);
+  const serie7d = serieDosCards(dia, pontosSerie, ids);
+  const ontem = serie7d[serie7d.length - 2] ?? { concluidos: 0, erros: 0 };
 
   const consolidado: ConsolidadoEdi = {
     subadquirentes: cards.length,
@@ -241,7 +349,23 @@ export const montarDashboardEdi = cache(async (dia: string, customerId?: number)
     arquivosComErro,
     pendentes,
     taxaSucesso: den === 0 ? 0 : Math.round((concluidos / den) * 100),
+    vsOntem: {
+      concluidos: concluidos - ontem.concluidos,
+      erros: arquivosComErro - ontem.erros,
+    },
   };
 
-  return { verificacao, cards, consolidado };
-});
+  return { verificacao, cards, consolidado, serie7d };
+}
+
+const dashMemo = memoTtl(
+  60_000,
+  (dia: string, customerId?: number) => `${dia}:${customerId ?? "todos"}`,
+  montarDashboardEdiInterno,
+);
+
+export const montarDashboardEdi = cache((dia: string, customerId?: number) => dashMemo(dia, customerId));
+
+export function invalidarCacheDashboard() {
+  dashMemo.invalidar();
+}

@@ -36,6 +36,8 @@ async function ipSaida(): Promise<string> {
   }
 }
 
+let get401Ate = 0;
+
 async function requestBackoffice<T>(opts: {
   method: "GET" | "PUT";
   path: string;
@@ -43,6 +45,10 @@ async function requestBackoffice<T>(opts: {
   body?: unknown;
   customer?: string;
 }): Promise<T> {
+  if (opts.method === "GET" && Date.now() < get401Ate) {
+    throw new BackofficeHttpError("API em 401 (cache da sessao).", 401);
+  }
+
   const tokenManual = process.env.EDI_API_TOKEN?.trim();
   let sessao: Awaited<ReturnType<typeof getBackofficeSessao>> | null = null;
   let token = tokenManual;
@@ -79,7 +85,8 @@ async function requestBackoffice<T>(opts: {
       }
     }
     if (status === 401) {
-      const ip = await ipSaida();
+      if (opts.method === "GET") get401Ate = Date.now() + 10 * 60_000;
+      const ip = opts.method === "PUT" ? await ipSaida() : "?";
       const reprocessar = opts.path.includes("/arquivos/reprocessar");
       throw new BackofficeHttpError(
         reprocessar

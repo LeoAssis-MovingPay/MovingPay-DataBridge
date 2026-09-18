@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { BackofficeHttpError, putBackofficeJson } from "@/lib/backoffice-http";
+import { invalidarCacheDashboard } from "@/lib/dashboard-edi";
 import { queryAuth } from "@/lib/db";
 
 /**
@@ -167,6 +168,8 @@ export async function reprocessarEdisEmMassa(opts: {
   if (parar && amostras.length < 5) {
     amostras.push(parar.message);
   }
+
+  if (enviados > 0) invalidarCacheDashboard();
 
   return { enviados, previstos: lote.length, falhas: falhas + (parar ? lote.length - enviados - falhas : 0), limiteAtingido, amostras };
 }

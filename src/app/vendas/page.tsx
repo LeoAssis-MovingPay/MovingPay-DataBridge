@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AlertaDia } from "@/components/AlertaDia";
+import { LeituraVendas } from "@/components/BlocoVendas";
 import { Kpi } from "@/components/DashboardEdi";
 import { FiltrosVendas } from "@/components/FiltrosVendas";
 import { ListaVendas } from "@/components/ListaVendas";
@@ -46,18 +47,18 @@ export default async function VendasPage({
   let bandeiras: Awaited<ReturnType<typeof listarBandeiras>> = [];
 
   try {
-    painel = await montarVendas(filtro);
-    if (customerId) pendentes = await listarNaoConciliadas(filtro);
+    const [painelR, catalogos, pendentesR] = await Promise.all([
+      montarVendas(filtro),
+      Promise.all([listarAdquirentesParametro(), listarBandeiras()]).catch(() => [[], []] as const),
+      customerId ? listarNaoConciliadas(filtro) : Promise.resolve([]),
+    ]);
+    painel = painelR;
+    adquirentes = catalogos[0];
+    bandeiras = catalogos[1];
+    pendentes = pendentesR;
   } catch (e) {
     if (e instanceof DbUnavailableError) erro = e;
     else throw e;
-  }
-
-  try {
-    [adquirentes, bandeiras] = await Promise.all([listarAdquirentesParametro(), listarBandeiras()]);
-  } catch {
-    adquirentes = [];
-    bandeiras = [];
   }
 
   const detalhe = erro?.cause instanceof Error ? erro.cause.message : erro ? String(erro.cause) : "";
@@ -110,18 +111,21 @@ export default async function VendasPage({
       )}
 
       {c ? (
-        <section className="kpis" aria-label="Consolidado de vendas">
-          <Kpi ico="docs" label="Subadquirentes" valor={n(c.subadquirentes)} />
-          <Kpi ico="docs" label="Vendas" valor={n(c.vendas)} />
-          <Kpi ico="ok" tom="ok" label="Conciliadas" valor={n(c.conciliadas)} />
-          <Kpi
-            ico="pct"
-            tom={c.percentual < 100 && c.vendas > 0 ? "aviso" : undefined}
-            label="EDI"
-            valor={`${c.percentual}%`}
-          />
-          <Kpi ico="money" label="Valor" valor={brl(c.valor)} />
-        </section>
+        <>
+          <LeituraVendas consolidado={c} />
+          <section className="kpis" aria-label="Consolidado de vendas">
+            <Kpi ico="docs" label="Subadquirentes" valor={n(c.subadquirentes)} />
+            <Kpi ico="docs" label="Vendas" valor={n(c.vendas)} />
+            <Kpi ico="ok" label="Conciliadas" valor={n(c.conciliadas)} />
+            <Kpi
+              ico="pct"
+              tom={c.vendas > 0 && c.percentual < 100 ? (c.percentual < 80 ? "erro" : "aviso") : undefined}
+              label="EDI"
+              valor={`${c.percentual}%`}
+            />
+            <Kpi ico="money" label="Valor" valor={brl(c.valor)} />
+          </section>
+        </>
       ) : null}
 
       {customerId ? (

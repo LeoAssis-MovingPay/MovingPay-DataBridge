@@ -1,0 +1,246 @@
+import { connection } from "next/server";
+import { cache } from "react";
+import { DbUnavailableError, queryAuth } from "@/lib/db";
+import { rotuloSituacao } from "@/lib/situacao-edi";
+import { verificarEdiDoDia, type VerificacaoEdi } from "@/lib/verificar-edi";
+
+export type StatusCard = "operacional" | "atencao" | "falha";
+
+export type CardSubadquirente = {
+  id: number;
+  nome: string;
+  iniciais: string;
+  status: StatusCard;
+  concluidos: number;
+  falhas: number;
+  processando: number;
+  pendentes: number;
+  totalArquivos: number;
+  taxaSucesso: number;
+  motivoFalha: string | null;
+  ultimaLeitura: string | null;
+  refs: string[];
+};
+
+export type ConsolidadoEdi = {
+  subadquirentes: number;
+  operacionais: number;
+  atencao: number;
+  falhas: number;
+  concluidos: number;
+  arquivosComErro: number;
+  pendentes: number;
+  taxaSucesso: number;
+};
+
+type StatArquivo = {
+  id: number;
+  nome: string | null;
+  total: number;
+  concluidos: number;
+  falhas: number;
+  ultimaLeitura: string | null;
+  motivoFalha: string | null;
+};
+
+function codigoMysql(erro: unknown): string {
+  const cause = erro instanceof DbUnavailableError ? erro.cause : erro;
+  if (cause && typeof cause === "object" && "code" in cause) {
+    return String((cause as { code?: string }).code ?? "");
+  }
+  return "";
+}
+
+export function iniciais(nome: string): string {
+  const partes = nome
+    .split(/\s+/)
+    .filter((p) => p.length > 1 && !/^(DE|DA|DO|DAS|DOS|SA|S\/A|LTDA|E)$/i.test(p));
+  const a = partes[0]?.[0] ?? nome[0] ?? "?";
+  const b = partes[1]?.[0] ?? partes[0]?.[1] ?? "";
+  return `${a}${b}`.toUpperCase();
+}
+
+export function relativa(quando: string | null, agora: Date): string {
+  if (!quando) return "sem leitura no dia";
+  const bruto = quando.includes("T") ? quando : quando.replace(" ", "T");
+  const data = new Date(/Z$|[+-]\d{2}:\d{2}$/.test(bruto) ? bruto : `${bruto}Z`);
+  if (Number.isNaN(data.getTime())) return quando;
+  const delta = Math.max(0, agora.getTime() - data.getTime());
+  const min = Math.floor(delta / 60_000);
+  if (min < 1) return "agora";
+  if (min < 60) return `ha ${min} min`;
+  const horas = Math.floor(min / 60);
+  if (horas < 24) return `ha ${horas} h`;
+  const dias = Math.floor(horas / 24);
+  return `ha ${dias} d`;
+}
+
+function statusDe(card: Omit<CardSubadquirente, "status">): StatusCard {
+  if (card.falhas > 0) return "falha";
+  if (card.pendentes > 0 || card.totalArquivos === 0) return "atencao";
+  return "operacional";
+}
+
+function ordem(a: CardSubadquirente, b: CardSubadquirente): number {
+  const peso = { falha: 0, atencao: 1, operacional: 2 };
+  return peso[a.status] - peso[b.status] || a.nome.localeCompare(b.nome);
+}
+
+async function statsArquivos(dia: string, customerId?: number): Promise<Map<number, StatArquivo>> {
+  const inicio = `${dia} 00:00:00`;
+  const fim = `${dia} 23:59:59`;
+  const filtro = customerId ? "AND a.customers_id = ?" : "";
+  const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
+
+  try {
+    const rows = await queryAuth<{
+      id: number;
+      nome: string | null;
+      total: number;
+      concluidos: number;
+      falhas: number;
+      ultima_leitura: string | null;
+      motivo: string | null;
+    }>(
+      `SELECT
+         a.customers_id AS id,
+         e.razao_social AS nome,
+         COUNT(*) AS total,
+         SUM(CASE
+           WHEN a.processado = 1 THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) IN ('concluido', 'concluído', 'sucesso') THEN 1
+           ELSE 0
+         END) AS concluidos,
+         SUM(CASE
+           WHEN a.processado = 4 THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) IN ('file_empty', 'file_not_found') THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) LIKE '%erro%' THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) LIKE '%fail%' THEN 1
+           ELSE 0
+         END) AS falhas,
+         MAX(a.created_at) AS ultima_leitura,
+         SUBSTRING_INDEX(
+           GROUP_CONCAT(
+             CASE
+               WHEN a.processado = 4
+                 OR LOWER(IFNULL(a.situacao, '')) IN ('file_empty', 'file_not_found')
+                 OR LOWER(IFNULL(a.situacao, '')) LIKE '%erro%'
+                 THEN NULLIF(a.situacao, '')
+               ELSE NULL
+             END
+             ORDER BY a.id DESC
+             SEPARATOR '||'
+           ),
+           '||',
+           1
+         ) AS motivo
+       FROM arquivos a
+       LEFT JOIN empresas e ON e.id = a.customers_id
+       WHERE a.deleted_at IS NULL
+         AND LEFT(a.referencia, 4) = 'EDI_'
+         AND a.created_at >= ?
+         AND a.created_at <= ?
+         ${filtro}
+       GROUP BY a.customers_id, e.razao_social`,
+      params,
+    );
+
+    return new Map(
+      rows.map((r) => [
+        Number(r.id),
+        {
+          id: Number(r.id),
+          nome: r.nome,
+          total: Number(r.total) || 0,
+          concluidos: Number(r.concluidos) || 0,
+          falhas: Number(r.falhas) || 0,
+          ultimaLeitura: r.ultima_leitura,
+          motivoFalha: r.motivo,
+        },
+      ]),
+    );
+  } catch (erro) {
+    if (codigoMysql(erro) !== "ER_BAD_FIELD_ERROR") throw erro;
+    const rows = await queryAuth<{ id: number; nome: string | null; total: number; ultima_leitura: string | null }>(
+      `SELECT a.customers_id AS id, e.razao_social AS nome, COUNT(*) AS total, MAX(a.created_at) AS ultima_leitura
+       FROM arquivos a
+       LEFT JOIN empresas e ON e.id = a.customers_id
+       WHERE a.deleted_at IS NULL
+         AND LEFT(a.referencia, 4) = 'EDI_'
+         AND a.created_at >= ?
+         AND a.created_at <= ?
+         ${filtro}
+       GROUP BY a.customers_id, e.razao_social`,
+      params,
+    );
+    return new Map(
+      rows.map((r) => [
+        Number(r.id),
+        {
+          id: Number(r.id),
+          nome: r.nome,
+          total: Number(r.total) || 0,
+          concluidos: Number(r.total) || 0,
+          falhas: 0,
+          ultimaLeitura: r.ultima_leitura,
+          motivoFalha: null,
+        },
+      ]),
+    );
+  }
+}
+
+export const montarDashboardEdi = cache(async (dia: string, customerId?: number) => {
+  await connection();
+  const verificacao: VerificacaoEdi = await verificarEdiDoDia(dia, customerId);
+  const stats = await statsArquivos(dia, customerId);
+
+  const cards: CardSubadquirente[] = verificacao.clientes.map((cliente) => {
+    const stat = stats.get(cliente.customerId);
+    const totalArquivos = stat?.total ?? 0;
+    const concluidos = stat?.concluidos ?? 0;
+    const falhas = stat?.falhas ?? 0;
+    const processando = Math.max(0, totalArquivos - concluidos - falhas);
+    const denominador = concluidos + falhas;
+    const base = {
+      id: cliente.customerId,
+      nome: cliente.empresa || `Cliente ${cliente.customerId}`,
+      iniciais: iniciais(cliente.empresa || String(cliente.customerId)),
+      concluidos,
+      falhas,
+      processando,
+      pendentes: cliente.faltando,
+      totalArquivos,
+      taxaSucesso: denominador === 0 ? 0 : Math.round((concluidos / denominador) * 100),
+      motivoFalha:
+        falhas > 0
+          ? rotuloSituacao(stat?.motivoFalha) || "Falha no processamento"
+          : cliente.faltando > 0
+            ? "EDI não recebido"
+            : null,
+      ultimaLeitura: stat?.ultimaLeitura ?? null,
+      refs: cliente.refs,
+    };
+    return { ...base, status: statusDe(base) };
+  });
+
+  cards.sort(ordem);
+
+  const concluidos = cards.reduce((s, c) => s + c.concluidos, 0);
+  const arquivosComErro = cards.reduce((s, c) => s + c.falhas, 0);
+  const pendentes = cards.reduce((s, c) => s + c.pendentes, 0);
+  const den = concluidos + arquivosComErro;
+
+  const consolidado: ConsolidadoEdi = {
+    subadquirentes: cards.length,
+    operacionais: cards.filter((c) => c.status === "operacional").length,
+    atencao: cards.filter((c) => c.status === "atencao").length,
+    falhas: cards.filter((c) => c.status === "falha").length,
+    concluidos,
+    arquivosComErro,
+    pendentes,
+    taxaSucesso: den === 0 ? 0 : Math.round((concluidos / den) * 100),
+  };
+
+  return { verificacao, cards, consolidado };
+});

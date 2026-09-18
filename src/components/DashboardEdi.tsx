@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ArquivoApi } from "@/lib/arquivos-api";
 import { ReprocessarUm } from "@/components/ReprocessarEdi";
 import type { CardSubadquirente, ConsolidadoEdi, StatusCard } from "@/lib/dashboard-edi";
-import { delta, n } from "@/lib/format";
+import { delta, n, quandoBr } from "@/lib/format";
 import { arquivoComErro, rotuloSituacao } from "@/lib/situacao-edi";
 import type { PendenciaCliente } from "@/lib/verificar-edi";
 
@@ -279,7 +279,13 @@ export function TabelaExcecao({
   );
 }
 
-export function TabelaPendencias({ pendencias }: { pendencias: PendenciaCliente[] }) {
+export function TabelaPendencias({
+  pendencias,
+  dia,
+}: {
+  pendencias: PendenciaCliente[];
+  dia: string;
+}) {
   const linhas = pendencias.flatMap((p) =>
     p.faltando.map((f) => ({
       customerId: p.customerId,
@@ -290,35 +296,47 @@ export function TabelaPendencias({ pendencias }: { pendencias: PendenciaCliente[
   );
 
   return (
-    <div className="tabela-wrap">
-      <table className="tabela">
-        <thead>
-          <tr>
-            <th>Subadquirente</th>
-            <th>Empresa</th>
-            <th>EDI esperado</th>
-            <th>Último recebido</th>
-          </tr>
-        </thead>
-        <tbody>
-          {linhas.length === 0 ? (
+    <section className="painel" id="detalhes" aria-label="Pendências">
+      <div className="painel-barra">
+        <h2 className="painel-titulo">Pendências</h2>
+        <span className="painel-count">
+          {linhas.length === 0 ? "Nada em falta" : `${linhas.length} EDI em falta`}
+        </span>
+      </div>
+      <div className="tabela-wrap painel-tabela">
+        <table className="tabela">
+          <thead>
             <tr>
-              <td colSpan={4}>Nenhuma pendência neste dia.</td>
+              <th>Subadquirente</th>
+              <th className="tabela-col-edi">EDI esperado</th>
+              <th className="tabela-col-quando">Último recebido</th>
             </tr>
-          ) : (
-            linhas.map((l) => (
-              <tr key={`${l.customerId}-${l.ediRef}`} data-tom="erro">
-                <td>{l.customerId}</td>
-                <td>{l.empresa || "—"}</td>
-                <td>
-                  <code>{l.ediRef}</code>
-                </td>
-                <td>{l.ultimoRecebido || "nunca"}</td>
+          </thead>
+          <tbody>
+            {linhas.length === 0 ? (
+              <tr>
+                <td colSpan={3}>Nenhuma pendência neste dia.</td>
               </tr>
-            ))
-          )}
-        </tbody>
-      </table>
-    </div>
+            ) : (
+              linhas.map((l) => (
+                <tr key={`${l.customerId}-${l.ediRef}`} data-tom="aviso">
+                  <td>
+                    <Link href={`/?data=${dia}&customer=${l.customerId}#detalhes`}>
+                      {l.empresa || `Cliente ${l.customerId}`}
+                    </Link>
+                    <br />
+                    <span className="muted">{`#${l.customerId}`}</span>
+                  </td>
+                  <td className="tabela-col-edi">
+                    <code className="tabela-ref">{l.ediRef}</code>
+                  </td>
+                  <td className="tabela-col-quando muted">{quandoBr(l.ultimoRecebido)}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

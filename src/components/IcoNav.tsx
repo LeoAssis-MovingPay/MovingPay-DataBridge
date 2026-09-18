@@ -1,0 +1,17 @@
+export type IcoNavId = "dashboard" | "subs" | "vendas" | "fontes" | "cliente";
+
+const PATH: Record<IcoNavId, string> = {
+  dashboard: "M4 4.8h7.2V11H4zM12.8 4.8H20V8.4h-7.2zM12.8 10h7.2v9.2h-7.2zM4 12.6h7.2V19.2H4z",
+  subs: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM16.5 10a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4ZM4.2 19.2c.4-2.6 2.5-4.2 4.8-4.2s4.4 1.6 4.8 4.2M14 15.2c2.1.1 3.8 1.5 4.2 4",
+  vendas: "M4 8.5h16v10.2H4zM4 8.5c0-1.3 3.6-2.4 8-2.4s8 1.1 8 2.4M8 13.4h3.2",
+  fontes: "M5 6.2h14v3.2H5zM5 9.4h14V18H5zM8.4 12.6h7.2",
+  cliente: "M12 11.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4ZM5.2 19.2c.6-3 3-4.8 6.8-4.8s6.2 1.8 6.8 4.8",
+};
+
+export function IcoNav({ id }: { id: IcoNavId }) {
+  return (
+    <svg className="navbar-ico" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={PATH[id]} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}

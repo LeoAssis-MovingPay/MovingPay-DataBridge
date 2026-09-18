@@ -19,6 +19,21 @@ export function diaSemana(dia: string) {
   return SEMANA[new Date(ano, mes - 1, d).getDay()] ?? "";
 }
 
+export function diaBr(dia: string) {
+  const [ano, mes, d] = dia.split("-");
+  if (!ano || !mes || !d) return dia;
+  return `${diaSemana(dia)} ${d}/${mes}`;
+}
+
+export function quandoBr(quando: string | null) {
+  if (!quando) return "nunca";
+  const [data, hora] = quando.replace("T", " ").split(/[ ]/);
+  const [ano, mes, d] = data.split("-");
+  if (!ano || !mes || !d) return quando;
+  const hm = hora?.slice(0, 5);
+  return hm ? `${d}/${mes}/${ano} · ${hm}` : `${d}/${mes}/${ano}`;
+}
+
 export function nomeCurto(nome: string) {
   const partes = nome.trim().split(/\s+/).filter(Boolean);
   if (partes.length === 0) return nome;

@@ -90,13 +90,20 @@ export function SeletorBusca({
           />
           <ul className="seletor-lista" role="listbox">
             <li>
-              <button type="button" data-ativo={!atual ? "sim" : "nao"} onClick={() => escolher("")}>
+              <button type="button" data-ativo={!atual ? "sim" : "nao"} onMouseDown={(e) => { e.preventDefault(); escolher(""); }}>
                 {vazio}
               </button>
             </li>
             {visiveis.map((o) => (
               <li key={o.id}>
-                <button type="button" data-ativo={atual === o.id ? "sim" : "nao"} onClick={() => escolher(o.id)}>
+                <button
+                  type="button"
+                  data-ativo={atual === o.id ? "sim" : "nao"}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    escolher(o.id);
+                  }}
+                >
                   <span>{o.nome}</span>
                   <em>{o.id}</em>
                 </button>

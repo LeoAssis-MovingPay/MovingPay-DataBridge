@@ -314,6 +314,84 @@ a:hover {
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
+.navbar-sessao {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.navbar-user {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.navbar-sessao button,
+.navbar-entrar {
+  flex-shrink: 0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.navbar-sessao button:hover,
+.navbar-entrar:hover {
+  background: var(--surface-muted);
+  text-decoration: none;
+}
+
+.login-pagina {
+  display: grid;
+  place-items: start center;
+  padding-top: 72px;
+}
+
+.login-card {
+  width: min(520px, 100%);
+}
+
+.login-corpo {
+  padding: 18px 16px 20px;
+}
+
+.login-btn {
+  margin-top: 12px;
+  font: inherit;
+  font-weight: 650;
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.login-setup {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.login-setup ol {
+  margin: 12px 0 0;
+  padding-left: 18px;
+}
+
+.login-setup li + li {
+  margin-top: 8px;
+}
+
 .navbar-tema {
   flex-shrink: 0;
   display: grid;

@@ -20,21 +20,23 @@ export function FiltrosEdi({
 
   return (
     <form className="filtros" action={destino} method="get">
-      <label>
-        Dia
-        <input type="date" name="data" defaultValue={dia} onChange={(e) => enviar(e.currentTarget.form!)} />
-      </label>
-      {subadquirentes ? (
-        <label>
-          Subadquirente
-          <SeletorBusca
-            name="customer"
-            valor={customerId ? String(customerId) : ""}
-            opcoes={subadquirentes.map((s) => ({ id: String(s.id), nome: s.nome }))}
-            onEscolheu={enviar}
-          />
+      <div className="filtros-barra">
+        <label className="filtro">
+          <span>Dia</span>
+          <input type="date" name="data" defaultValue={dia} onChange={(e) => enviar(e.currentTarget.form!)} />
         </label>
-      ) : null}
+        {subadquirentes ? (
+          <div className="filtro">
+            <span>Sub</span>
+            <SeletorBusca
+              name="customer"
+              valor={customerId ? String(customerId) : ""}
+              opcoes={subadquirentes.map((s) => ({ id: String(s.id), nome: s.nome }))}
+              onEscolheu={enviar}
+            />
+          </div>
+        ) : null}
+      </div>
     </form>
   );
 }

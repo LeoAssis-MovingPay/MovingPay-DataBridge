@@ -3,6 +3,7 @@ import { listarArquivosDoDia, type ArquivoApi } from "@/lib/arquivos-api";
 import { montarDashboardEdi, relativa } from "@/lib/dashboard-edi";
 import { DbUnavailableError } from "@/lib/db";
 import { diaAnteriorSaoPaulo } from "@/lib/edi";
+import { diaBr } from "@/lib/format";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 import { AlertaDia } from "@/components/AlertaDia";
 import { BlocoVendas } from "@/components/BlocoVendas";
@@ -85,12 +86,16 @@ export default async function Page({ searchParams }: PageProps<"/">) {
   return (
     <main className="pagina">
       <header className="topo">
-        <div>
+        <div className="topo-titulo">
           <h1>EDI</h1>
-          <p className="sub">
-            {dia}
-            {escolhido ? ` · ${escolhido.nome}` : customerId ? ` · #${customerId}` : ""}
-          </p>
+          {dashboard ? (
+            <LeituraDia consolidado={dashboard.consolidado} />
+          ) : (
+            <p className="sub">
+              {diaBr(dia)}
+              {escolhido ? ` · ${escolhido.nome}` : customerId ? ` · #${customerId}` : ""}
+            </p>
+          )}
         </div>
         <FiltrosEdi dia={dia} customerId={customerId} subadquirentes={subadquirentes} />
       </header>
@@ -113,7 +118,6 @@ export default async function Page({ searchParams }: PageProps<"/">) {
                 }))}
             />
           )}
-          <LeituraDia consolidado={dashboard.consolidado} />
           <Consolidado consolidado={dashboard.consolidado} />
           <GraficosEdi serie={dashboard.serie7d} dia={dia} />
           {customerId ? null : <TabelaExcecao cards={dashboard.cards} dia={dia} />}
@@ -139,10 +143,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
             </p>
           )}
 
-          <section className="bloco" id="detalhes">
-            <h2 className="secao">Pendências</h2>
-            <TabelaPendencias pendencias={dashboard.verificacao.pendencias} />
-          </section>
+          <TabelaPendencias pendencias={dashboard.verificacao.pendencias} dia={dia} />
         </>
       ) : null}
 

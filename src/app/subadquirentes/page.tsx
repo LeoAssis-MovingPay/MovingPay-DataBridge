@@ -31,7 +31,10 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
   return (
     <main className="pagina">
       <header className="topo">
-        <h1>Subadquirentes</h1>
+        <div className="topo-titulo">
+          <h1>Subadquirentes</h1>
+          {dashboard ? <LeituraDia consolidado={dashboard.consolidado} /> : null}
+        </div>
         <FiltrosEdi dia={dia} destino="/subadquirentes" />
       </header>
 
@@ -56,7 +59,6 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
                 tom: card.status === "falha" ? ("falha" as const) : ("atencao" as const),
               }))}
           />
-          <LeituraDia consolidado={dashboard.consolidado} />
           <Consolidado consolidado={dashboard.consolidado} compacto />
           <GraficosEdi serie={dashboard.serie7d} dia={dia} />
           <TabelaExcecao cards={dashboard.cards} dia={dia} />

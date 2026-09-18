@@ -27,32 +27,34 @@ export function FiltrosVendas({
 
   return (
     <form className="filtros" action="/vendas" method="get">
-      <label>
-        Dia
-        <input type="date" name="data" defaultValue={dia} onChange={(e) => enviar(e.currentTarget.form!)} />
-      </label>
-      <label>
-        Subadquirente
-        <SeletorBusca
-          name="customer"
-          valor={customerId ? String(customerId) : ""}
-          opcoes={subadquirentes.map((s) => ({ id: String(s.id), nome: s.nome }))}
-          onEscolheu={enviar}
-        />
-      </label>
-      <label>
-        Adquirente
-        <SeletorBusca
-          name="adquirente"
-          valor={codigoAdquirente ?? ""}
-          opcoes={adquirentes}
-          onEscolheu={enviar}
-        />
-      </label>
-      <label>
-        Bandeira
-        <SeletorBusca name="bandeira" valor={bandeira ?? ""} opcoes={bandeiras} onEscolheu={enviar} />
-      </label>
+      <div className="filtros-barra">
+        <label className="filtro">
+          <span>Dia</span>
+          <input type="date" name="data" defaultValue={dia} onChange={(e) => enviar(e.currentTarget.form!)} />
+        </label>
+        <div className="filtro">
+          <span>Sub</span>
+          <SeletorBusca
+            name="customer"
+            valor={customerId ? String(customerId) : ""}
+            opcoes={subadquirentes.map((s) => ({ id: String(s.id), nome: s.nome }))}
+            onEscolheu={enviar}
+          />
+        </div>
+        <div className="filtro">
+          <span>Adq</span>
+          <SeletorBusca
+            name="adquirente"
+            valor={codigoAdquirente ?? ""}
+            opcoes={adquirentes}
+            onEscolheu={enviar}
+          />
+        </div>
+        <div className="filtro">
+          <span>Bandeira</span>
+          <SeletorBusca name="bandeira" valor={bandeira ?? ""} opcoes={bandeiras} onEscolheu={enviar} />
+        </div>
+      </div>
     </form>
   );
 }

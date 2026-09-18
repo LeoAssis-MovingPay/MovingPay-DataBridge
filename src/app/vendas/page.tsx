@@ -7,6 +7,7 @@ import { ListaVendas } from "@/components/ListaVendas";
 import { TabelaNaoConciliadas } from "@/components/TabelaNaoConciliadas";
 import { DbUnavailableError } from "@/lib/db";
 import { diaAnteriorSaoPaulo } from "@/lib/edi";
+import { diaBr } from "@/lib/format";
 import { ehBandeiraBacen } from "@/lib/bandeiras-bacen";
 import {
   brl,
@@ -77,12 +78,16 @@ export default async function VendasPage({
   return (
     <main className="pagina">
       <header className="topo">
-        <div>
+        <div className="topo-titulo">
           <h1>Vendas</h1>
-          <p className="sub">
-            Percentual conciliado pelo EDI · {dia}
-            {escolhida ? ` · ${escolhida.nome}` : ""}
-          </p>
+          {c ? (
+            <LeituraVendas consolidado={c} />
+          ) : (
+            <p className="sub">
+              {diaBr(dia)}
+              {escolhida ? ` · ${escolhida.nome}` : ""}
+            </p>
+          )}
         </div>
         <FiltrosVendas
           dia={dia}
@@ -112,7 +117,6 @@ export default async function VendasPage({
 
       {c ? (
         <>
-          <LeituraVendas consolidado={c} />
           <section className="kpis" aria-label="Consolidado de vendas">
             <Kpi ico="docs" label="Subadquirentes" valor={n(c.subadquirentes)} />
             <Kpi ico="docs" label="Vendas" valor={n(c.vendas)} />

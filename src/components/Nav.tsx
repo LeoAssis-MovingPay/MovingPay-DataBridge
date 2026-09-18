@@ -3,13 +3,15 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { IcoNav, type IcoNavId } from "@/components/IcoNav";
+import { NavbarBusca } from "@/components/NavbarBusca";
 import { TemaToggle } from "@/components/TemaToggle";
 
-const LINKS = [
-  { href: "/", label: "Dashboard" },
-  { href: "/subadquirentes", label: "Subadquirentes" },
-  { href: "/vendas", label: "Vendas" },
-  { href: "/fontes", label: "Inventário" },
+const LINKS: { href: string; label: string; ico: IcoNavId }[] = [
+  { href: "/", label: "Dashboard", ico: "dashboard" },
+  { href: "/subadquirentes", label: "Subadquirentes", ico: "subs" },
+  { href: "/vendas", label: "Vendas", ico: "vendas" },
+  { href: "/fontes", label: "Inventário", ico: "fontes" },
 ];
 
 function NavLinks() {
@@ -24,6 +26,7 @@ function NavLinks() {
         const ativo = pathname === link.href;
         return (
           <Link key={link.href} href={`${link.href}${qs}`} className="navbar-link" data-ativo={ativo ? "sim" : "nao"}>
+            <IcoNav id={link.ico} />
             {link.label}
           </Link>
         );
@@ -49,6 +52,7 @@ export function Nav() {
           <nav className="navbar-nav" aria-hidden="true">
             {LINKS.map((link) => (
               <Link key={link.href} href={link.href} className="navbar-link">
+                <IcoNav id={link.ico} />
                 {link.label}
               </Link>
             ))}
@@ -56,6 +60,9 @@ export function Nav() {
         }
       >
         <NavLinks />
+      </Suspense>
+      <Suspense fallback={<div className="navbar-busca" />}>
+        <NavbarBusca />
       </Suspense>
       <TemaToggle />
     </header>

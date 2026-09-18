@@ -36,7 +36,7 @@ function poolOptions(kind: PoolKind): mysql.PoolOptions {
     password: envPassword(`${prefix}_PASSWORD`),
     database,
     waitForConnections: true,
-    connectionLimit: Number(process.env.EDI_DB_POOL ?? 5),
+    connectionLimit: Number(process.env.EDI_DB_POOL ?? 8),
     connectTimeout: Number(process.env.EDI_DB_CONNECT_TIMEOUT ?? 15000),
     dateStrings: true,
     timezone: "Z",
@@ -78,3 +78,4 @@ export function query<T>(sql: string, params: unknown[]): Promise<T[]> {
 export function queryAuth<T>(sql: string, params: unknown[]): Promise<T[]> {
   return queryPool<T>("auth", sql, params);
 }
+

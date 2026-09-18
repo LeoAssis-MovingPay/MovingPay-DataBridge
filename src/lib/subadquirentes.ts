@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { cache } from "react";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
+import { memoTtl } from "@/lib/memo";
 
 export type Subadquirente = {
   id: number;
@@ -16,7 +17,7 @@ function codigoMysql(erro: unknown): string {
   return "";
 }
 
-export const listarSubadquirentes = cache(async (): Promise<Subadquirente[]> => {
+const listarSubadquirentesInterno = async (): Promise<Subadquirente[]> => {
   await connection();
 
   try {
@@ -55,4 +56,8 @@ export const listarSubadquirentes = cache(async (): Promise<Subadquirente[]> => 
       documento: null,
     }));
   }
-});
+};
+
+const subsMemo = memoTtl(60_000, () => "subs", listarSubadquirentesInterno);
+
+export const listarSubadquirentes = cache(() => subsMemo());

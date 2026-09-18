@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { AlertaDia } from "@/components/AlertaDia";
+import { LeituraVendas } from "@/components/BlocoVendas";
 import { Kpi } from "@/components/DashboardEdi";
 import { FiltrosVendas } from "@/components/FiltrosVendas";
 import { ListaVendas } from "@/components/ListaVendas";
 import { TabelaNaoConciliadas } from "@/components/TabelaNaoConciliadas";
 import { DbUnavailableError } from "@/lib/db";
 import { diaAnteriorSaoPaulo } from "@/lib/edi";
+import { ehBandeiraBacen } from "@/lib/bandeiras-bacen";
 import {
   brl,
   listarAdquirentesParametro,
@@ -34,7 +36,8 @@ export default async function VendasPage({
   const customerId = customerParam && /^\d+$/.test(customerParam) ? Number(customerParam) : undefined;
   const codigoAdquirente =
     typeof params.adquirente === "string" && params.adquirente.trim() ? params.adquirente.trim() : undefined;
-  const bandeira = typeof params.bandeira === "string" && params.bandeira.trim() ? params.bandeira.trim() : undefined;
+  const bandeiraParam = typeof params.bandeira === "string" && params.bandeira.trim() ? params.bandeira.trim() : undefined;
+  const bandeira = bandeiraParam && ehBandeiraBacen(bandeiraParam) ? bandeiraParam : undefined;
   const filtro = { dia, customerId, codigoAdquirente, bandeira };
 
   let erro: DbUnavailableError | null = null;
@@ -44,18 +47,18 @@ export default async function VendasPage({
   let bandeiras: Awaited<ReturnType<typeof listarBandeiras>> = [];
 
   try {
-    painel = await montarVendas(filtro);
-    if (customerId) pendentes = await listarNaoConciliadas(filtro);
+    const [painelR, catalogos, pendentesR] = await Promise.all([
+      montarVendas(filtro),
+      Promise.all([listarAdquirentesParametro(), listarBandeiras()]).catch(() => [[], []] as const),
+      customerId ? listarNaoConciliadas(filtro) : Promise.resolve([]),
+    ]);
+    painel = painelR;
+    adquirentes = catalogos[0];
+    bandeiras = catalogos[1];
+    pendentes = pendentesR;
   } catch (e) {
     if (e instanceof DbUnavailableError) erro = e;
     else throw e;
-  }
-
-  try {
-    [adquirentes, bandeiras] = await Promise.all([listarAdquirentesParametro(), listarBandeiras()]);
-  } catch {
-    adquirentes = [];
-    bandeiras = [];
   }
 
   const detalhe = erro?.cause instanceof Error ? erro.cause.message : erro ? String(erro.cause) : "";
@@ -108,18 +111,21 @@ export default async function VendasPage({
       )}
 
       {c ? (
-        <section className="kpis" aria-label="Consolidado de vendas">
-          <Kpi ico="docs" label="Subadquirentes" valor={n(c.subadquirentes)} />
-          <Kpi ico="docs" label="Vendas" valor={n(c.vendas)} />
-          <Kpi ico="ok" tom="ok" label="Conciliadas" valor={n(c.conciliadas)} />
-          <Kpi
-            ico="pct"
-            tom={c.percentual < 100 && c.vendas > 0 ? "aviso" : undefined}
-            label="EDI"
-            valor={`${c.percentual}%`}
-          />
-          <Kpi ico="money" label="Valor" valor={brl(c.valor)} />
-        </section>
+        <>
+          <LeituraVendas consolidado={c} />
+          <section className="kpis" aria-label="Consolidado de vendas">
+            <Kpi ico="docs" label="Subadquirentes" valor={n(c.subadquirentes)} />
+            <Kpi ico="docs" label="Vendas" valor={n(c.vendas)} />
+            <Kpi ico="ok" label="Conciliadas" valor={n(c.conciliadas)} />
+            <Kpi
+              ico="pct"
+              tom={c.vendas > 0 && c.percentual < 100 ? (c.percentual < 80 ? "erro" : "aviso") : undefined}
+              label="EDI"
+              valor={`${c.percentual}%`}
+            />
+            <Kpi ico="money" label="Valor" valor={brl(c.valor)} />
+          </section>
+        </>
       ) : null}
 
       {customerId ? (
@@ -138,8 +144,9 @@ export default async function VendasPage({
       ) : null}
 
       <p className="nota">
-        Vendas aprovadas no dia da transação. Conciliada pelo EDI quando a resolução da adquirente é 1. PIX sem essa
-        resolução não entra no percentual. O detalhe lista até 200 vendas pendentes, da maior para a menor.
+        Vendas aprovadas no dia da transação, só bandeiras da lista BACEN (Visa, Mastercard, Elo, Hipercard, Amex,
+        Cabal, Diners, JCB, Discover e equivalentes). PIX e demais bandeiras ficam de fora. Conciliada pelo EDI quando
+        a resolução da adquirente é 1. O detalhe lista até 200 vendas pendentes, da maior para a menor.
       </p>
     </main>
   );

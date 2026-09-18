@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 import type { CardSubadquirente, StatusCard } from "@/lib/dashboard-edi";
 import { n } from "@/lib/format";
 
-const STATUS: { id: StatusCard | "todas"; label: string }[] = [
+const STATUS: { id: StatusCard | "todas" | "olho"; label: string }[] = [
+  { id: "olho", label: "Olho" },
   { id: "todas", label: "Todas" },
   { id: "falha", label: "Falha" },
   { id: "atencao", label: "Atenção" },
@@ -26,10 +27,12 @@ export function ListaSubadquirentes({
   dia: string;
 }) {
   const [busca, setBusca] = useState("");
-  const [status, setStatus] = useState<StatusCard | "todas">("todas");
+  const temAcao = cards.some((c) => c.status !== "operacional");
+  const [status, setStatus] = useState<StatusCard | "todas" | "olho">(temAcao ? "olho" : "todas");
 
   const contagem = useMemo(
     () => ({
+      olho: cards.filter((c) => c.status !== "operacional").length,
       todas: cards.length,
       falha: cards.filter((c) => c.status === "falha").length,
       atencao: cards.filter((c) => c.status === "atencao").length,
@@ -41,7 +44,8 @@ export function ListaSubadquirentes({
   const visiveis = useMemo(() => {
     const q = busca.trim().toLowerCase();
     return cards.filter((c) => {
-      if (status !== "todas" && c.status !== status) return false;
+      if (status === "olho" && c.status === "operacional") return false;
+      if (status !== "todas" && status !== "olho" && c.status !== status) return false;
       if (!q) return true;
       return c.nome.toLowerCase().includes(q) || String(c.id).includes(q);
     });
@@ -84,6 +88,12 @@ export function ListaSubadquirentes({
             Ok
           </span>
           <span role="columnheader" className="num">
+            Erro
+          </span>
+          <span role="columnheader" className="num">
+            Falta
+          </span>
+          <span role="columnheader" className="num">
             Taxa
           </span>
         </div>
@@ -115,6 +125,12 @@ export function ListaSubadquirentes({
               </span>
               <span className="num" role="cell">
                 {n(card.concluidos)}
+              </span>
+              <span className="num" role="cell" data-tom={card.falhas > 0 ? "erro" : undefined}>
+                {n(card.falhas)}
+              </span>
+              <span className="num" role="cell" data-tom={card.pendentes > 0 ? "aviso" : undefined}>
+                {n(card.pendentes)}
               </span>
               <span className="num" role="cell">
                 {card.taxaSucesso}%

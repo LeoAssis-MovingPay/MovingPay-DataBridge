@@ -7,10 +7,13 @@ export const metadata: Metadata = {
   description: "Monitoria de arquivos EDI da MovingPay.",
 };
 
+const TEMA_BOOT = `try{var t=localStorage.getItem("databridge-tema");if(t==="claro"||t==="escuro")document.documentElement.dataset.tema=t}catch(e){}`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="pt-BR">
+    <html lang="pt-BR" data-tema="escuro" suppressHydrationWarning>
       <body>
+        <script dangerouslySetInnerHTML={{ __html: TEMA_BOOT }} />
         <div className="shell">
           <Nav />
           <div className="main">{children}</div>

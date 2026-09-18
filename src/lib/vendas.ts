@@ -1,7 +1,11 @@
 import { connection } from "next/server";
 import { cache } from "react";
 import { getBackofficeJson, linhasAdonis, BackofficeHttpError } from "@/lib/backoffice-http";
-import { query, DbUnavailableError } from "@/lib/db";
+import { resolveAcquirerByCodigo } from "@/lib/acquirers";
+import { ehBandeiraBacen, sqlBandeiraBacen } from "@/lib/bandeiras-bacen";
+import { query, queryAuth, DbUnavailableError } from "@/lib/db";
+import { somarDias } from "@/lib/edi";
+import { rotuloSituacao } from "@/lib/situacao-edi";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 
 export type FiltroVendas = {
@@ -44,6 +48,7 @@ export type VendaNaoConciliada = {
   bandeira: string;
   dataVenda: string;
   valor: number;
+  motivo: string;
 };
 
 function n(valor: unknown): number {
@@ -72,7 +77,12 @@ export const listarBandeiras = cache(async (): Promise<OpcaoFiltro[]> => {
       const nome = texto(row.bandeira ?? row.card_brand ?? row.nome);
       if (nome) nomes.add(nome);
     }
-    if (nomes.size) return [...nomes].sort((a, b) => a.localeCompare(b, "pt-BR")).map((nome) => ({ id: nome, nome }));
+    if (nomes.size) {
+      return [...nomes]
+        .filter(ehBandeiraBacen)
+        .sort((a, b) => a.localeCompare(b, "pt-BR"))
+        .map((nome) => ({ id: nome, nome }));
+    }
   } catch (erro) {
     if (!(erro instanceof BackofficeHttpError)) throw erro;
   }
@@ -87,7 +97,7 @@ export const listarBandeiras = cache(async (): Promise<OpcaoFiltro[]> => {
        ORDER BY bandeira ASC`,
       [],
     );
-    return rows.map((r) => ({ id: r.bandeira, nome: r.bandeira }));
+    return rows.filter((r) => ehBandeiraBacen(r.bandeira)).map((r) => ({ id: r.bandeira, nome: r.bandeira }));
   } catch (erro) {
     if (codigoMysql(erro) === "ER_BAD_FIELD_ERROR" || codigoMysql(erro) === "ER_NO_SUCH_TABLE") return [];
     throw erro;
@@ -155,6 +165,7 @@ async function agregarNoReplica(filtro: FiltroVendas, customerIds: number[]): Pr
     "t.distributor_id IS NULL",
     "t.start_date >= ?",
     "t.start_date <= ?",
+    sqlBandeiraBacen("t.card_brand"),
   ];
   const params: unknown[] = [inicio, fim];
 
@@ -200,7 +211,7 @@ export const listarNaoConciliadas = cache(async (filtro: FiltroVendas): Promise<
     "t.start_date >= ?",
     "t.start_date <= ?",
     "IFNULL(t.resolucao_adquirente, 0) = 0",
-    "t.card_brand != 'PIX'",
+    sqlBandeiraBacen("t.card_brand"),
   ];
   const params: unknown[] = [filtro.customerId, inicio, fim];
 
@@ -213,7 +224,7 @@ export const listarNaoConciliadas = cache(async (filtro: FiltroVendas): Promise<
     params.push(filtro.bandeira);
   }
 
-  const rows = await query<{
+  type RowPendente = {
     id: number;
     nsu: string | null;
     authorization_code: string | null;
@@ -222,26 +233,133 @@ export const listarNaoConciliadas = cache(async (filtro: FiltroVendas): Promise<
     card_brand: string | null;
     start_date: string | null;
     amount: number | string | null;
-  }>(
-    `SELECT t.id, t.nsu, t.authorization_code, t.acquirer_id, t.acquirer_name, t.card_brand, t.start_date, t.amount
-     FROM transactions t
-     WHERE ${condicoes.join(" AND ")}
-     ORDER BY t.amount DESC
-     LIMIT 200`,
-    params,
-  );
+    resolution_message?: string | null;
+  };
 
-  return rows.map((r) => ({
-    id: n(r.id),
-    nsu: texto(r.nsu),
-    autorizacao: texto(r.authorization_code),
-    codigoAdquirente: texto(r.acquirer_id),
-    nomeAdquirente: texto(r.acquirer_name),
-    bandeira: texto(r.card_brand),
-    dataVenda: texto(r.start_date),
-    valor: n(r.amount),
-  }));
+  let rows: RowPendente[];
+  try {
+    rows = await query<RowPendente>(
+      `SELECT t.id, t.nsu, t.authorization_code, t.acquirer_id, t.acquirer_name, t.card_brand, t.start_date, t.amount,
+              t.resolution_message
+       FROM transactions t
+       WHERE ${condicoes.join(" AND ")}
+       ORDER BY t.amount DESC
+       LIMIT 200`,
+      params,
+    );
+  } catch (erro) {
+    if (codigoMysql(erro) !== "ER_BAD_FIELD_ERROR") throw erro;
+    rows = await query<RowPendente>(
+      `SELECT t.id, t.nsu, t.authorization_code, t.acquirer_id, t.acquirer_name, t.card_brand, t.start_date, t.amount
+       FROM transactions t
+       WHERE ${condicoes.join(" AND ")}
+       ORDER BY t.amount DESC
+       LIMIT 200`,
+      params,
+    );
+  }
+
+  const arquivos = await arquivosEdiDoCliente(filtro.customerId, filtro.dia);
+
+  return rows.map((r) => {
+    const nsu = texto(r.nsu);
+    const autorizacao = texto(r.authorization_code);
+    const codigoAdquirente = texto(r.acquirer_id);
+    return {
+      id: n(r.id),
+      nsu,
+      autorizacao,
+      codigoAdquirente,
+      nomeAdquirente: texto(r.acquirer_name),
+      bandeira: texto(r.card_brand),
+      dataVenda: texto(r.start_date),
+      valor: n(r.amount),
+      motivo: motivoNaoConciliada({
+        nsu,
+        autorizacao,
+        codigoAdquirente,
+        resolutionMessage: texto(r.resolution_message),
+        arquivos,
+      }),
+    };
+  });
 });
+
+type ArquivoEdiDia = {
+  referencia: string;
+  situacao: string;
+  processado: number;
+  qtd: number;
+};
+
+function prefixosEdi(codigo: string): string[] {
+  if (codigo === "18") return ["EDI_PAGBANK", "EDI_PAGSEGURO"];
+  const acq = resolveAcquirerByCodigo(codigo);
+  return acq ? [acq.referencia] : [];
+}
+
+async function arquivosEdiDoCliente(customerId: number, dia: string): Promise<ArquivoEdiDia[]> {
+  const inicio = `${dia} 03:00:00`;
+  const fim = `${somarDias(dia, 1)} 02:59:59`;
+  try {
+    return (
+      await queryAuth<ArquivoEdiDia>(
+        `SELECT referencia, IFNULL(situacao, '') AS situacao, IFNULL(processado, 0) AS processado, COUNT(*) AS qtd
+         FROM arquivos
+         WHERE customers_id = ?
+           AND deleted_at IS NULL
+           AND LEFT(referencia, 4) = 'EDI_'
+           AND created_at >= ?
+           AND created_at <= ?
+         GROUP BY referencia, situacao, processado`,
+        [customerId, inicio, fim],
+      )
+    ).map((r) => ({
+      referencia: texto(r.referencia),
+      situacao: texto(r.situacao),
+      processado: n(r.processado),
+      qtd: n(r.qtd),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function motivoNaoConciliada({
+  nsu,
+  autorizacao,
+  codigoAdquirente,
+  resolutionMessage,
+  arquivos,
+}: {
+  nsu: string;
+  autorizacao: string;
+  codigoAdquirente: string;
+  resolutionMessage: string;
+  arquivos: ArquivoEdiDia[];
+}): string {
+  if (resolutionMessage) {
+    return resolutionMessage.length > 90 ? `${resolutionMessage.slice(0, 87)}…` : resolutionMessage;
+  }
+  if (!codigoAdquirente) return "Sem adquirente";
+
+  const prefixos = prefixosEdi(codigoAdquirente);
+  const doAcq = prefixos.length
+    ? arquivos.filter((a) => prefixos.some((p) => a.referencia.startsWith(p)))
+    : [];
+  const uteis = doAcq.filter((a) => a.situacao.toLowerCase() !== "file_empty");
+  const total = uteis.reduce((s, a) => s + a.qtd, 0);
+  if (!total) return "EDI não recebido";
+
+  const concluidos = uteis.filter((a) => a.processado === 1).reduce((s, a) => s + a.qtd, 0);
+  const processando = uteis.filter((a) => a.processado === 2 || a.processado === 3).reduce((s, a) => s + a.qtd, 0);
+  const erro = uteis.find((a) => a.processado === 4);
+
+  if (concluidos === 0 && processando > 0) return "EDI em processamento";
+  if (concluidos === 0 && erro) return rotuloSituacao(erro.situacao) || "Falha no EDI";
+  if (!nsu && !autorizacao) return "Sem NSU/autorização";
+  return "Não encontrada no EDI";
+}
 
 function percentual(conciliadas: number, vendas: number): number {
   if (!vendas) return 0;

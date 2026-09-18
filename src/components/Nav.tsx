@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { IcoNav, type IcoNavId } from "@/components/IcoNav";
 import { NavbarBusca } from "@/components/NavbarBusca";
 import { TemaToggle } from "@/components/TemaToggle";
@@ -35,7 +35,7 @@ function NavLinks() {
   );
 }
 
-export function Nav() {
+export function Nav({ sessao }: { sessao: ReactNode }) {
   return (
     <header className="navbar">
       <Link href="/" className="navbar-marca">
@@ -64,6 +64,7 @@ export function Nav() {
       <Suspense fallback={<div className="navbar-busca" />}>
         <NavbarBusca />
       </Suspense>
+      {sessao}
       <TemaToggle />
     </header>
   );

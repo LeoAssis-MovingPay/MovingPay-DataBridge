@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Nav } from "@/components/Nav";
+import { NavSessao } from "@/components/NavSessao";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,7 +17,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body>
         <script dangerouslySetInnerHTML={{ __html: TEMA_BOOT }} />
         <div className="shell">
-          <Nav />
+          <Nav
+            sessao={
+              <Suspense fallback={<span className="navbar-entrar">SSO</span>}>
+                <NavSessao />
+              </Suspense>
+            }
+          />
           <div className="main">{children}</div>
         </div>
       </body>

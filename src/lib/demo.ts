@@ -7,7 +7,13 @@ function vazio(): Record<Estado, number> {
 
 function item(
   codigo: string,
-  parcial: Partial<Omit<ChegadaAdquirente, "acquirer">> & { porEstado?: Partial<Record<Estado, number>> },
+  parcial: {
+    total?: number;
+    porEstado?: Partial<Record<Estado, number>>;
+    clientes?: number;
+    ultimaChegada?: string | null;
+    situacoes?: string[];
+  },
 ): ChegadaAdquirente {
   const acquirer = ACQUIRERS.find((a) => a.codigo === codigo);
   if (!acquirer) throw new Error(`Adquirente ${codigo} ausente no catalogo`);

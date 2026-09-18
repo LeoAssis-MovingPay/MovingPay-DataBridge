@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 function envPath(key: string, fallback: string): string {
   const bruto = process.env[key]?.trim();
-  return resolve(process.cwd(), bruto || fallback);
+  return resolve(/*turbopackIgnore: true*/ process.cwd(), bruto || fallback);
 }
 
 export function mtlsCertPath(): string {

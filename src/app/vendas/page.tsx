@@ -15,6 +15,7 @@ import {
   listarBandeiras,
   listarNaoConciliadas,
   montarVendas,
+  type OpcaoFiltro,
 } from "@/lib/vendas";
 
 export const metadata = {
@@ -50,7 +51,7 @@ export default async function VendasPage({
   try {
     const [painelR, catalogos, pendentesR] = await Promise.all([
       montarVendas(filtro),
-      Promise.all([listarAdquirentesParametro(), listarBandeiras()]).catch(() => [[], []] as const),
+      Promise.all([listarAdquirentesParametro(), listarBandeiras()]).catch((): [OpcaoFiltro[], OpcaoFiltro[]] => [[], []]),
       customerId ? listarNaoConciliadas(filtro) : Promise.resolve([]),
     ]);
     painel = painelR;

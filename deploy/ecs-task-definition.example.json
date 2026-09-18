@@ -1,0 +1,59 @@
+{
+  "family": "movingpay-databridge",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "databridge",
+      "image": "ACCOUNT.dkr.ecr.sa-east-1.amazonaws.com/movingpay-databridge:latest",
+      "essential": true,
+      "portMappings": [{ "containerPort": 3000, "protocol": "tcp" }],
+      "environment": [
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" },
+        { "name": "HOSTNAME", "value": "0.0.0.0" },
+        { "name": "AUTH_TRUST_HOST", "value": "true" },
+        { "name": "AUTH_URL", "value": "https://REPLACE.movingpay.com.br" },
+        { "name": "NEXTAUTH_URL", "value": "https://REPLACE.movingpay.com.br" },
+        { "name": "EDI_DB_SSL", "value": "true" },
+        { "name": "EDI_DB_AUTH_SSL", "value": "true" },
+        { "name": "EDI_API_BASE_URL", "value": "https://api-backoffice.movingpay.com.br" },
+        { "name": "KEYCLOAK_ID", "value": "databridge-movingpay" },
+        { "name": "KEYCLOAK_ISSUER", "value": "https://sso.movingpay.com.br/realms/prd-movingpay" }
+      ],
+      "secrets": [
+        { "name": "AUTH_SECRET", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/AUTH_SECRET" },
+        { "name": "KEYCLOAK_SECRET", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/KEYCLOAK_SECRET" },
+        { "name": "EDI_DB_HOST", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_HOST" },
+        { "name": "EDI_DB_USER", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_USER" },
+        { "name": "EDI_DB_PASSWORD", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_PASSWORD" },
+        { "name": "EDI_DB_DATABASE", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_DATABASE" },
+        { "name": "EDI_DB_AUTH_HOST", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_AUTH_HOST" },
+        { "name": "EDI_DB_AUTH_USER", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_AUTH_USER" },
+        { "name": "EDI_DB_AUTH_PASSWORD", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_AUTH_PASSWORD" },
+        { "name": "EDI_DB_AUTH_DATABASE", "valueFrom": "arn:aws:secretsmanager:sa-east-1:ACCOUNT:secret:databridge/EDI_DB_AUTH_DATABASE" }
+      ],
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 40
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/movingpay-databridge",
+          "awslogs-region": "sa-east-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

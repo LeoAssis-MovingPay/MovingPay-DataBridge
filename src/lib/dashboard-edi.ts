@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { cache } from "react";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
-import { rotuloSituacao } from "@/lib/situacao-edi";
+import { rotuloSituacao, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
 import { verificarEdiDoDia, type VerificacaoEdi } from "@/lib/verificar-edi";
 
 export type StatusCard = "operacional" | "atencao" | "falha";
@@ -113,7 +113,7 @@ async function statsArquivos(dia: string, customerId?: number): Promise<Map<numb
          END) AS concluidos,
          SUM(CASE
            WHEN a.processado = 4 THEN 1
-           WHEN LOWER(IFNULL(a.situacao, '')) IN ('file_empty', 'file_not_found') THEN 1
+           WHEN LOWER(IFNULL(a.situacao, '')) = 'file_not_found' THEN 1
            WHEN LOWER(IFNULL(a.situacao, '')) LIKE '%erro%' THEN 1
            WHEN LOWER(IFNULL(a.situacao, '')) LIKE '%fail%' THEN 1
            ELSE 0
@@ -123,7 +123,7 @@ async function statsArquivos(dia: string, customerId?: number): Promise<Map<numb
            GROUP_CONCAT(
              CASE
                WHEN a.processado = 4
-                 OR LOWER(IFNULL(a.situacao, '')) IN ('file_empty', 'file_not_found')
+                 OR LOWER(IFNULL(a.situacao, '')) = 'file_not_found'
                  OR LOWER(IFNULL(a.situacao, '')) LIKE '%erro%'
                  THEN NULLIF(a.situacao, '')
                ELSE NULL
@@ -138,6 +138,7 @@ async function statsArquivos(dia: string, customerId?: number): Promise<Map<numb
        LEFT JOIN empresas e ON e.id = a.customers_id
        WHERE a.deleted_at IS NULL
          AND LEFT(a.referencia, 4) = 'EDI_'
+         AND ${SQL_SEM_VAZIO}
          AND a.created_at >= ?
          AND a.created_at <= ?
          ${filtro}

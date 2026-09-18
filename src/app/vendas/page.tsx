@@ -6,6 +6,7 @@ import { ListaVendas } from "@/components/ListaVendas";
 import { TabelaNaoConciliadas } from "@/components/TabelaNaoConciliadas";
 import { DbUnavailableError } from "@/lib/db";
 import { diaAnteriorSaoPaulo } from "@/lib/edi";
+import { ehBandeiraBacen } from "@/lib/bandeiras-bacen";
 import {
   brl,
   listarAdquirentesParametro,
@@ -34,7 +35,8 @@ export default async function VendasPage({
   const customerId = customerParam && /^\d+$/.test(customerParam) ? Number(customerParam) : undefined;
   const codigoAdquirente =
     typeof params.adquirente === "string" && params.adquirente.trim() ? params.adquirente.trim() : undefined;
-  const bandeira = typeof params.bandeira === "string" && params.bandeira.trim() ? params.bandeira.trim() : undefined;
+  const bandeiraParam = typeof params.bandeira === "string" && params.bandeira.trim() ? params.bandeira.trim() : undefined;
+  const bandeira = bandeiraParam && ehBandeiraBacen(bandeiraParam) ? bandeiraParam : undefined;
   const filtro = { dia, customerId, codigoAdquirente, bandeira };
 
   let erro: DbUnavailableError | null = null;
@@ -138,8 +140,9 @@ export default async function VendasPage({
       ) : null}
 
       <p className="nota">
-        Vendas aprovadas no dia da transação. Conciliada pelo EDI quando a resolução da adquirente é 1. PIX sem essa
-        resolução não entra no percentual. O detalhe lista até 200 vendas pendentes, da maior para a menor.
+        Vendas aprovadas no dia da transação, só bandeiras da lista BACEN (Visa, Mastercard, Elo, Hipercard, Amex,
+        Cabal, Diners, JCB, Discover e equivalentes). PIX e demais bandeiras ficam de fora. Conciliada pelo EDI quando
+        a resolução da adquirente é 1. O detalhe lista até 200 vendas pendentes, da maior para a menor.
       </p>
     </main>
   );

@@ -11,7 +11,10 @@ import { diaAnteriorSaoPaulo } from "@/lib/edi";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 import { AlertaDia } from "@/components/AlertaDia";
 import { CardSub, Consolidado, TabelaArquivos, TabelaPendencias } from "@/components/DashboardEdi";
+import { GraficosEdi } from "@/components/GraficosEdi";
 import { FiltrosEdi } from "@/components/FiltrosEdi";
+import { ReprocessarEdi } from "@/components/ReprocessarEdi";
+import { contarCandidatosReprocesso } from "@/lib/reprocessar-edi";
 
 export const metadata = {
   title: "Dashboard EDI — MovingPay DataBridge",
@@ -89,6 +92,13 @@ export default async function Page({ searchParams }: PageProps<"/">) {
     }
   }
 
+  let previstosErro = 0;
+  try {
+    previstosErro = await contarCandidatosReprocesso(dia, customerId);
+  } catch (e) {
+    if (!(e instanceof DbUnavailableError)) throw e;
+  }
+
   const escolhido = customerId ? subadquirentes.find((s) => s.id === customerId) : undefined;
   const agora = new Date();
 
@@ -124,6 +134,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
             />
           )}
           <Consolidado consolidado={dashboard.consolidado} />
+          <GraficosEdi cards={dashboard.cards} consolidado={dashboard.consolidado} dia={dia} />
 
           {customerId ? (
             dashboard.cards.length === 0 ? (
@@ -159,13 +170,14 @@ export default async function Page({ searchParams }: PageProps<"/">) {
           {arquivosDoBanco ? "clientes.arquivos" : "GET /api/v3/arquivos"}
           {erroApi && arquivosDoBanco ? " · API em 401, usando o banco" : ""}.
         </p>
+        <ReprocessarEdi dia={dia} customerId={customerId} previstos={previstosErro} />
         {erroApi && !arquivosDoBanco ? (
           <section className="alerta">
             <h2>Sem retorno de arquivos</h2>
             <pre>{erroApi.message}</pre>
           </section>
         ) : (
-          <TabelaArquivos arquivos={arquivos} />
+          <TabelaArquivos arquivos={arquivos} dia={dia} />
         )}
       </section>
     </main>

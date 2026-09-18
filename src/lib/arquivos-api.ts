@@ -7,6 +7,7 @@ import {
 } from "@/lib/backoffice-token";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
 import { fetchComMtls, mtlsPronto } from "@/lib/mtls-fetch";
+import { ehArquivoVazio, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
 
 export class ArquivosApiError extends Error {
   constructor(
@@ -195,7 +196,12 @@ export const listarArquivosApi = cache(async (dia: string, customerId?: number):
     page += 1;
   } while (page <= lastPage && page <= 20);
 
-  return todos.filter((a) => ehArquivoEdi(a.referencia, a.arquivo) && (!customerId || a.customersId === customerId));
+  return todos.filter(
+    (a) =>
+      ehArquivoEdi(a.referencia, a.arquivo) &&
+      !ehArquivoVazio(a.situacao) &&
+      (!customerId || a.customersId === customerId),
+  );
 });
 
 function codigoMysql(erro: unknown): string {
@@ -223,6 +229,7 @@ export const listarArquivosBanco = cache(async (dia: string, customerId?: number
        LEFT JOIN empresas e ON e.id = a.customers_id
        WHERE a.deleted_at IS NULL
          AND LEFT(a.referencia, 4) = 'EDI_'
+         AND ${SQL_SEM_VAZIO}
          AND a.created_at >= ?
          AND a.created_at <= ?
          ${filtro}
@@ -230,7 +237,7 @@ export const listarArquivosBanco = cache(async (dia: string, customerId?: number
        LIMIT ?`,
       params,
     );
-    return rows.map(mapear).filter((a) => ehArquivoEdi(a.referencia, a.arquivo));
+    return rows.map(mapear).filter((a) => ehArquivoEdi(a.referencia, a.arquivo) && !ehArquivoVazio(a.situacao));
   } catch (erro) {
     if (codigoMysql(erro) !== "ER_BAD_FIELD_ERROR") throw erro;
     const simples = customerId ? "AND customers_id = ?" : "";
@@ -247,6 +254,6 @@ export const listarArquivosBanco = cache(async (dia: string, customerId?: number
        LIMIT ?`,
       simplesParams,
     );
-    return rows.map(mapear).filter((a) => ehArquivoEdi(a.referencia, a.arquivo));
+    return rows.map(mapear).filter((a) => ehArquivoEdi(a.referencia, a.arquivo) && !ehArquivoVazio(a.situacao));
   }
 });

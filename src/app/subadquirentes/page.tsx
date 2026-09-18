@@ -1,5 +1,6 @@
 import { AlertaDia } from "@/components/AlertaDia";
 import { Consolidado } from "@/components/DashboardEdi";
+import { GraficosEdi } from "@/components/GraficosEdi";
 import { FiltrosEdi } from "@/components/FiltrosEdi";
 import { ListaSubadquirentes } from "@/components/ListaSubadquirentes";
 import { montarDashboardEdi } from "@/lib/dashboard-edi";
@@ -56,6 +57,7 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
               }))}
           />
           <Consolidado consolidado={dashboard.consolidado} compacto />
+          <GraficosEdi cards={dashboard.cards} consolidado={dashboard.consolidado} dia={dia} />
           {dashboard.cards.length === 0 ? (
             <p className="nota">Nenhum vínculo SFTP ativo neste dia.</p>
           ) : (

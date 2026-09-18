@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { ArquivoApi } from "@/lib/arquivos-api";
+import { ReprocessarUm } from "@/components/ReprocessarEdi";
 import type { CardSubadquirente, ConsolidadoEdi, StatusCard } from "@/lib/dashboard-edi";
-import { rotuloSituacao } from "@/lib/situacao-edi";
+import { arquivoComErro, rotuloSituacao } from "@/lib/situacao-edi";
 import type { PendenciaCliente } from "@/lib/verificar-edi";
 
 const ROTULO: Record<StatusCard, string> = {
@@ -111,7 +112,7 @@ export function CardSub({
   );
 }
 
-export function TabelaArquivos({ arquivos }: { arquivos: ArquivoApi[] }) {
+export function TabelaArquivos({ arquivos, dia }: { arquivos: ArquivoApi[]; dia: string }) {
   return (
     <div className="tabela-wrap">
       <table className="tabela">
@@ -125,12 +126,13 @@ export function TabelaArquivos({ arquivos }: { arquivos: ArquivoApi[] }) {
             <th>Processado</th>
             <th>Retorno</th>
             <th>Criado em</th>
+            <th>Ação</th>
           </tr>
         </thead>
         <tbody>
           {arquivos.length === 0 ? (
             <tr>
-              <td colSpan={8}>Nenhum arquivo EDI neste dia.</td>
+              <td colSpan={9}>Nenhum arquivo EDI neste dia.</td>
             </tr>
           ) : (
             arquivos.map((a) => (
@@ -160,6 +162,9 @@ export function TabelaArquivos({ arquivos }: { arquivos: ArquivoApi[] }) {
                   <code>{a.arquivoRetorno || "—"}</code>
                 </td>
                 <td>{a.createdAt || "—"}</td>
+                <td>
+                  {arquivoComErro(a.processado, a.situacao) ? <ReprocessarUm id={a.id} dia={dia} /> : "—"}
+                </td>
               </tr>
             ))
           )}

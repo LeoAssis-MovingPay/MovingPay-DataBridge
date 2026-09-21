@@ -91,7 +91,7 @@ export function ListaSubadquirentes({
             Erro
           </span>
           <span role="columnheader" className="num">
-            Falta
+            Atraso
           </span>
           <span role="columnheader" className="num">
             Taxa
@@ -103,7 +103,7 @@ export function ListaSubadquirentes({
           visiveis.map((card) => (
             <Link
               key={card.id}
-              href={`/?data=${dia}&customer=${card.id}#detalhes`}
+              href={`/?data=${dia}&customer=${card.id}#atrasos`}
               className="lista-linha lista-subs-row"
               data-status={card.status}
               role="row"
@@ -129,8 +129,8 @@ export function ListaSubadquirentes({
               <span className="num" role="cell" data-tom={card.falhas > 0 ? "erro" : undefined}>
                 {n(card.falhas)}
               </span>
-              <span className="num" role="cell" data-tom={card.pendentes > 0 ? "aviso" : undefined}>
-                {n(card.pendentes)}
+              <span className="num" role="cell" data-tom={card.atrasados > 0 || card.travados > 0 ? "aviso" : undefined}>
+                {n(card.atrasados + card.travados)}
               </span>
               <span className="num" role="cell">
                 {card.taxaSucesso}%

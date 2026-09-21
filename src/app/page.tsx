@@ -7,7 +7,7 @@ import { diaBr } from "@/lib/format";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 import { AlertaDia } from "@/components/AlertaDia";
 import { BlocoVendas } from "@/components/BlocoVendas";
-import { CardSub, Consolidado, LeituraDia, TabelaArquivos, TabelaExcecao, TabelaPendencias } from "@/components/DashboardEdi";
+import { CardSub, Consolidado, LeituraDia, TabelaArquivos, TabelaAtrasos, TabelaExcecao, TabelaPendencias } from "@/components/DashboardEdi";
 import { GraficosEdi } from "@/components/GraficosEdi";
 import { FiltrosEdi } from "@/components/FiltrosEdi";
 import { ReprocessarEdi } from "@/components/ReprocessarEdi";
@@ -110,7 +110,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
               itens={dashboard.cards
                 .filter((card) => card.status !== "operacional")
                 .map((card) => ({
-                  href: `/?data=${dia}&customer=${card.id}#detalhes`,
+                  href: `/?data=${dia}&customer=${card.id}#atrasos`,
                   titulo: card.nome,
                   detalhe: card.motivoFalha || card.status,
                   marca: card.motivoFalha || card.status,
@@ -119,6 +119,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
             />
           )}
           <Consolidado consolidado={dashboard.consolidado} />
+          <TabelaAtrasos atrasos={dashboard.atrasos} dia={dia} />
           <GraficosEdi serie={dashboard.serie7d} dia={dia} />
           {customerId ? null : <TabelaExcecao cards={dashboard.cards} dia={dia} />}
 

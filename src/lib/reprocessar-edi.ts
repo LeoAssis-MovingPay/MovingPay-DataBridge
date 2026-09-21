@@ -140,6 +140,7 @@ export async function reprocessarEdisEmMassa(opts: {
   let enviados = 0;
   let falhas = 0;
   let parar: BackofficeHttpError | null = null;
+  let pararMsg: string | null = null;
   const amostras: string[] = [];
 
   await emParalelo(lote, PARALELO, async (arquivo) => {
@@ -151,6 +152,7 @@ export async function reprocessarEdisEmMassa(opts: {
       const http = erro instanceof BackofficeHttpError ? erro : null;
       if (http && (http.status === 401 || http.status === 403)) {
         parar = http;
+        pararMsg = http.message;
         return;
       }
       falhas += 1;
@@ -165,9 +167,7 @@ export async function reprocessarEdisEmMassa(opts: {
     throw new BackofficeHttpError(amostras[0] || "A API nao reprocessou nenhum arquivo.", 502);
   }
 
-  if (parar && amostras.length < 5) {
-    amostras.push(parar.message);
-  }
+  if (pararMsg && amostras.length < 5) amostras.push(pararMsg);
 
   if (enviados > 0) invalidarCacheDashboard();
 

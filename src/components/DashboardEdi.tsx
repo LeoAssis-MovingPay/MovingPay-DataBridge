@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ArquivoApi } from "@/lib/arquivos-api";
 import { ReprocessarUm } from "@/components/ReprocessarEdi";
+import type { AtrasoEdi, TipoAtraso } from "@/lib/atrasos-edi";
 import type { CardSubadquirente, ConsolidadoEdi, StatusCard } from "@/lib/dashboard-edi";
 import { delta, n, quandoBr } from "@/lib/format";
 import { arquivoComErro, rotuloSituacao } from "@/lib/situacao-edi";
@@ -52,9 +53,10 @@ export function LeituraDia({ consolidado }: { consolidado: ConsolidadoEdi }) {
   const partes: string[] = [];
   if (consolidado.falhas) partes.push(`${n(consolidado.falhas)} sub com falha`);
   if (consolidado.atencao) partes.push(`${n(consolidado.atencao)} em atenção`);
-  if (consolidado.pendentes) partes.push(`${n(consolidado.pendentes)} EDI em falta`);
+  const atrasos = consolidado.pendentes + consolidado.travados;
+  if (atrasos) partes.push(`${n(atrasos)} atraso${atrasos === 1 ? "" : "s"} neste horário`);
   if (consolidado.arquivosComErro) partes.push(`${n(consolidado.arquivosComErro)} arquivo com erro`);
-  if (partes.length === 0) partes.push("Nada crítico neste dia");
+  if (partes.length === 0) partes.push("Nada crítico neste horário");
 
   return <p className="leitura">{partes.join(" · ")}</p>;
 }
@@ -82,6 +84,18 @@ export function Consolidado({
         valor={n(consolidado.atencao)}
       />
       <Kpi ico="pct" label="Arquivos ok" valor={`${consolidado.taxaSucesso}%`} />
+      <Kpi
+        ico="aviso"
+        tom={consolidado.pendentes > 0 ? "aviso" : undefined}
+        label="EDI em atraso"
+        valor={n(consolidado.pendentes)}
+      />
+      <Kpi
+        ico="aviso"
+        tom={consolidado.travados > 0 ? "aviso" : undefined}
+        label="Fila travada"
+        valor={n(consolidado.travados)}
+      />
       {compacto ? null : (
         <>
           <Kpi
@@ -99,12 +113,6 @@ export function Consolidado({
             valor={n(consolidado.arquivosComErro)}
             variacao={consolidado.vsOntem.erros}
             variacaoTom={consolidado.vsOntem.erros > 0 ? "erro" : "ok"}
-          />
-          <Kpi
-            ico="aviso"
-            tom={consolidado.pendentes > 0 ? "aviso" : undefined}
-            label="EDI em falta"
-            valor={n(consolidado.pendentes)}
           />
         </>
       )}
@@ -145,9 +153,13 @@ export function CardSub({
           <dt>Taxa</dt>
           <dd>{card.taxaSucesso}%</dd>
         </div>
-        <div data-tom={card.pendentes > 0 ? "aviso" : undefined}>
-          <dt>Faltando</dt>
-          <dd>{n(card.pendentes)}</dd>
+        <div data-tom={card.travados > 0 ? "aviso" : undefined}>
+          <dt>Fila</dt>
+          <dd>{n(card.processando)}</dd>
+        </div>
+        <div data-tom={card.atrasados > 0 ? "aviso" : undefined}>
+          <dt>Atraso</dt>
+          <dd>{n(card.atrasados)}</dd>
         </div>
       </dl>
       {card.motivoFalha ? <p className="ficha-nota">{card.motivoFalha}</p> : null}
@@ -245,13 +257,14 @@ export function TabelaExcecao({
               <th>Motivo</th>
               <th className="num">Ok</th>
               <th className="num">Erro</th>
-              <th className="num">Faltando</th>
+              <th className="num">Atraso</th>
+              <th className="num">Fila</th>
             </tr>
           </thead>
           <tbody>
             {linhas.length === 0 ? (
               <tr>
-                <td colSpan={5}>Nenhuma exceção neste dia.</td>
+                <td colSpan={6}>Nenhuma exceção neste horário.</td>
               </tr>
             ) : (
               linhas.map((c) => (
@@ -266,8 +279,11 @@ export function TabelaExcecao({
                   <td className="num" data-tom={c.falhas > 0 ? "erro" : undefined}>
                     {n(c.falhas)}
                   </td>
-                  <td className="num" data-tom={c.pendentes > 0 ? "aviso" : undefined}>
-                    {n(c.pendentes)}
+                  <td className="num" data-tom={c.atrasados > 0 ? "aviso" : undefined}>
+                    {n(c.atrasados)}
+                  </td>
+                  <td className="num" data-tom={c.travados > 0 ? "aviso" : undefined}>
+                    {n(c.travados)}
                   </td>
                 </tr>
               ))
@@ -292,15 +308,20 @@ export function TabelaPendencias({
       empresa: p.empresa,
       ediRef: f.ediRef,
       ultimoRecebido: f.ultimoRecebido,
+      horario: f.horario ?? "00:00",
+      atrasado: Boolean(f.atrasado),
     })),
   );
+  const atrasadas = linhas.filter((l) => l.atrasado).length;
 
   return (
     <section className="painel" id="detalhes" aria-label="Pendências">
       <div className="painel-barra">
         <h2 className="painel-titulo">Pendências</h2>
         <span className="painel-count">
-          {linhas.length === 0 ? "Nada em falta" : `${linhas.length} EDI em falta`}
+          {linhas.length === 0
+            ? "Nada em falta"
+            : `${linhas.length} EDI em falta · ${atrasadas} atrasado${atrasadas === 1 ? "" : "s"}`}
         </span>
       </div>
       <div className="tabela-wrap painel-tabela">
@@ -309,17 +330,18 @@ export function TabelaPendencias({
             <tr>
               <th>Subadquirente</th>
               <th className="tabela-col-edi">EDI esperado</th>
+              <th>Horário</th>
               <th className="tabela-col-quando">Último recebido</th>
             </tr>
           </thead>
           <tbody>
             {linhas.length === 0 ? (
               <tr>
-                <td colSpan={3}>Nenhuma pendência neste dia.</td>
+                <td colSpan={4}>Nenhuma pendência neste dia.</td>
               </tr>
             ) : (
               linhas.map((l) => (
-                <tr key={`${l.customerId}-${l.ediRef}`} data-tom="aviso">
+                <tr key={`${l.customerId}-${l.ediRef}`} data-tom={l.atrasado ? "aviso" : undefined}>
                   <td>
                     <Link href={`/?data=${dia}&customer=${l.customerId}#detalhes`}>
                       {l.empresa || `Cliente ${l.customerId}`}
@@ -330,7 +352,84 @@ export function TabelaPendencias({
                   <td className="tabela-col-edi">
                     <code className="tabela-ref">{l.ediRef}</code>
                   </td>
+                  <td>
+                    <span className="badge" data-status={l.atrasado ? "atencao" : "operacional"}>
+                      {l.atrasado ? "Atrasado" : "No horário"} {l.horario}
+                    </span>
+                  </td>
                   <td className="tabela-col-quando muted">{quandoBr(l.ultimoRecebido)}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+const ROTULO_ATRASO: Record<TipoAtraso, string> = {
+  faltando: "Não chegou",
+  travado: "Parse travado",
+  fila: "Fora da fila",
+};
+
+export function TabelaAtrasos({ atrasos, dia }: { atrasos: AtrasoEdi[]; dia: string }) {
+  return (
+    <section className="painel" id="atrasos" aria-label="Atrasos deste horário">
+      <div className="painel-barra">
+        <h2 className="painel-titulo">Atrasos</h2>
+        <span className="painel-count">
+          {atrasos.length === 0 ? "Nada atrasado neste horário" : `${atrasos.length} para resolver`}
+        </span>
+      </div>
+      <p className="painel-nota">
+        Só entra o que já deveria ter andado: EDI cujo horário do cliente passou, ou arquivo parado na fila/parse há
+        mais de 45 min.
+      </p>
+      <div className="tabela-wrap painel-tabela">
+        <table className="tabela">
+          <thead>
+            <tr>
+              <th>Subadquirente</th>
+              <th>Tipo</th>
+              <th className="tabela-col-edi">EDI / arquivo</th>
+              <th>Detalhe</th>
+            </tr>
+          </thead>
+          <tbody>
+            {atrasos.length === 0 ? (
+              <tr>
+                <td colSpan={4}>Nenhum atraso neste horário.</td>
+              </tr>
+            ) : (
+              atrasos.map((a) => (
+                <tr
+                  key={`${a.tipo}-${a.customerId}-${a.ediRef}-${a.arquivoId ?? "ref"}`}
+                  data-tom={a.tipo === "travado" ? "erro" : "aviso"}
+                >
+                  <td>
+                    <Link href={`/?data=${dia}&customer=${a.customerId}#atrasos`}>
+                      {a.empresa || `Cliente ${a.customerId}`}
+                    </Link>
+                    <br />
+                    <span className="muted">{`#${a.customerId}`}</span>
+                  </td>
+                  <td>
+                    <span className="badge" data-status={a.tipo === "travado" ? "falha" : "atencao"}>
+                      {ROTULO_ATRASO[a.tipo]}
+                    </span>
+                  </td>
+                  <td className="tabela-col-edi">
+                    <code className="tabela-ref">{a.ediRef}</code>
+                    {a.arquivo ? (
+                      <>
+                        <br />
+                        <span className="muted">{a.arquivo}</span>
+                      </>
+                    ) : null}
+                  </td>
+                  <td>{a.detalhe}</td>
                 </tr>
               ))
             )}

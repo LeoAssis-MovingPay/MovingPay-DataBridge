@@ -1,0 +1,15 @@
+.git
+.github
+.next
+node_modules
+npm-debug.log*
+.env
+.env.*
+certs
+*.pem
+*.key
+*.csr
+README.md
+AGENTS.md
+CLAUDE.md
+deploy/*.example.json

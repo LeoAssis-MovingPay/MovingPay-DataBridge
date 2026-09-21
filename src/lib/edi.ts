@@ -43,13 +43,26 @@ function classificar(processado: number | null): Estado {
 }
 
 /** Data de hoje no fuso de operacao da MovingPay, no formato YYYY-MM-DD. */
-export function hojeSaoPaulo(): string {
+export function hojeSaoPaulo(agora = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).format(agora);
+}
+
+/** Hora atual em America/Sao_Paulo, no formato HH:mm. */
+export function horaSaoPaulo(agora = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(agora);
+  const hora = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const minuto = parts.find((p) => p.type === "minute")?.value ?? "00";
+  return `${hora.padStart(2, "0")}:${minuto.padStart(2, "0")}`;
 }
 
 export function somarDias(dia: string, delta: number): string {

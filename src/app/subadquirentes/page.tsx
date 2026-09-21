@@ -1,5 +1,5 @@
 import { AlertaDia } from "@/components/AlertaDia";
-import { Consolidado, LeituraDia, TabelaExcecao } from "@/components/DashboardEdi";
+import { Consolidado, LeituraDia, TabelaAtrasos, TabelaExcecao } from "@/components/DashboardEdi";
 import { GraficosEdi } from "@/components/GraficosEdi";
 import { FiltrosEdi } from "@/components/FiltrosEdi";
 import { ListaSubadquirentes } from "@/components/ListaSubadquirentes";
@@ -52,7 +52,7 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
             itens={dashboard.cards
               .filter((card) => card.status !== "operacional")
               .map((card) => ({
-                href: `/?data=${dia}&customer=${card.id}#detalhes`,
+                href: `/?data=${dia}&customer=${card.id}#atrasos`,
                 titulo: card.nome,
                 detalhe: card.motivoFalha || card.status,
                 marca: card.motivoFalha || card.status,
@@ -60,6 +60,7 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
               }))}
           />
           <Consolidado consolidado={dashboard.consolidado} compacto />
+          <TabelaAtrasos atrasos={dashboard.atrasos} dia={dia} />
           <GraficosEdi serie={dashboard.serie7d} dia={dia} />
           <TabelaExcecao cards={dashboard.cards} dia={dia} />
           {dashboard.cards.length === 0 ? (

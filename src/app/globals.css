@@ -1008,6 +1008,13 @@ a:hover {
   font-weight: 600;
 }
 
+.painel-nota {
+  margin: 0;
+  padding: 8px 16px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .painel-count {
   margin-left: auto;
   font-size: 12px;

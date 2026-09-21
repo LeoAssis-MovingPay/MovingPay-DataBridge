@@ -18,6 +18,8 @@ const EDI_SEM_FDS = ["EDI_SAFRA", "EDI_WORLDPAY"];
 export type EdiFaltando = {
   ediRef: string;
   ultimoRecebido: string | null;
+  horario?: string | null;
+  atrasado?: boolean;
 };
 
 export type PendenciaCliente = {
@@ -216,55 +218,22 @@ export const verificarEdiDoDia = cache(async (dataRef: string, customerId?: numb
   const recebidos = new Set<string>();
   const ultimoRecebido = new Map<string, string>();
 
-  if (ediRefs.length > 0) {
-    const likes = ediRefs.map(() => "referencia LIKE ?").join(" OR ");
-    const likeParams = ediRefs.map((ref) => `${ref}%`);
+  if (customerIds.length > 0) {
     const proximo = somarDias(dataRef, 1);
-
     const noDia = await queryAuth<{ customers_id: number; referencia: string }>(
       `SELECT customers_id, referencia
        FROM arquivos
        WHERE customers_id IN (?)
-         AND (${likes})
+         AND referencia LIKE 'EDI\\_%'
          AND created_at >= ?
          AND created_at <= ?
          AND deleted_at IS NULL`,
-      [customerIds, ...likeParams, `${dataRef} 03:00:00`, `${proximo} 02:59:59`],
+      [customerIds, `${dataRef} 03:00:00`, `${proximo} 02:59:59`],
     );
 
     for (const row of noDia) {
       const chave = chaveRecebido(Number(row.customers_id), String(row.referencia ?? ""), ediRefs);
       if (chave) recebidos.add(chave);
-    }
-
-    const faltandoIds = customerIds.filter((cid) =>
-      (edisPorCustomer.get(cid) ?? []).some((ref) => {
-        if (recebidos.has(`${cid}|${ref}`)) return false;
-        if (isFds && EDI_SEM_FDS.includes(ref)) return false;
-        return true;
-      }),
-    );
-
-    if (faltandoIds.length) {
-      const ultimos = await queryAuth<{ customers_id: number; referencia: string; ultimo_recebido: string }>(
-        `SELECT customers_id, referencia, MAX(created_at) AS ultimo_recebido
-         FROM arquivos
-         WHERE customers_id IN (?)
-           AND (${likes})
-           AND created_at >= ?
-           AND deleted_at IS NULL
-         GROUP BY customers_id, referencia`,
-        [faltandoIds, ...likeParams, `${somarDias(dataRef, -89)} 03:00:00`],
-      );
-
-      for (const row of ultimos) {
-        const chave = chaveRecebido(Number(row.customers_id), String(row.referencia ?? ""), ediRefs);
-        if (!chave) continue;
-        const data = String(row.ultimo_recebido ?? "");
-        if (!ultimoRecebido.has(chave) || data > (ultimoRecebido.get(chave) ?? "")) {
-          ultimoRecebido.set(chave, data);
-        }
-      }
     }
   }
 

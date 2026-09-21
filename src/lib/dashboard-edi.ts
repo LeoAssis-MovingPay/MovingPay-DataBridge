@@ -1,10 +1,11 @@
 import { connection } from "next/server";
 import { cache } from "react";
+import { listarArquivosAbertos, listarHorariosEdi, montarAtrasosEdi } from "@/lib/atrasos-edi";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
 import { memoTtl } from "@/lib/memo";
 import { rotuloSituacao, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
 import { somarDias } from "@/lib/edi";
-import { verificarEdiDoDia, type VerificacaoEdi } from "@/lib/verificar-edi";
+import { verificarEdiDoDia } from "@/lib/verificar-edi";
 
 export type StatusCard = "operacional" | "atencao" | "falha";
 
@@ -17,6 +18,8 @@ export type CardSubadquirente = {
   falhas: number;
   processando: number;
   pendentes: number;
+  atrasados: number;
+  travados: number;
   totalArquivos: number;
   taxaSucesso: number;
   motivoFalha: string | null;
@@ -32,6 +35,7 @@ export type ConsolidadoEdi = {
   concluidos: number;
   arquivosComErro: number;
   pendentes: number;
+  travados: number;
   taxaSucesso: number;
   vsOntem: { concluidos: number; erros: number };
 };
@@ -86,7 +90,7 @@ export function relativa(quando: string | null, agora: Date): string {
 
 function statusDe(card: Omit<CardSubadquirente, "status">): StatusCard {
   if (card.falhas > 0) return "falha";
-  if (card.pendentes > 0 || card.totalArquivos === 0) return "atencao";
+  if (card.atrasados > 0 || card.travados > 0) return "atencao";
   return "operacional";
 }
 
@@ -291,15 +295,19 @@ function serieDosCards(dia: string, pontos: PontoStat[], ids: number[]): PontoSe
 
 async function montarDashboardEdiInterno(dia: string, customerId?: number) {
   await connection();
-  const [verificacao, stats, pontosSerie]: [
-    VerificacaoEdi,
-    Awaited<ReturnType<typeof statsArquivos>>,
-    PontoStat[],
-  ] = await Promise.all([
+  const [verificacao, stats, pontosSerie, horarios, abertos] = await Promise.all([
     verificarEdiDoDia(dia, customerId),
     statsArquivos(dia, customerId),
     statsSerie(dia, customerId),
+    listarHorariosEdi(customerId),
+    listarArquivosAbertos(dia, customerId),
   ]);
+
+  const atrasos = montarAtrasosEdi(dia, verificacao.pendencias, horarios, abertos);
+  const nomesEmpresa = new Map(verificacao.clientes.map((c) => [c.customerId, c.empresa]));
+  for (const item of atrasos.itens) {
+    if (!item.empresa) item.empresa = nomesEmpresa.get(item.customerId) ?? null;
+  }
 
   const cards: CardSubadquirente[] = verificacao.clientes.map((cliente) => {
     const stat = stats.get(cliente.customerId);
@@ -308,6 +316,9 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
     const falhas = stat?.falhas ?? 0;
     const processando = Math.max(0, totalArquivos - concluidos - falhas);
     const denominador = concluidos + falhas;
+    const atrasoCliente = atrasos.porCliente.get(cliente.customerId);
+    const atrasados = atrasoCliente?.atrasados ?? 0;
+    const travados = atrasoCliente?.travados ?? 0;
     const base = {
       id: cliente.customerId,
       nome: cliente.empresa || `Cliente ${cliente.customerId}`,
@@ -316,14 +327,18 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
       falhas,
       processando,
       pendentes: cliente.faltando,
+      atrasados,
+      travados,
       totalArquivos,
       taxaSucesso: denominador === 0 ? 0 : Math.round((concluidos / denominador) * 100),
       motivoFalha:
         falhas > 0
           ? rotuloSituacao(stat?.motivoFalha) || "Falha no processamento"
-          : cliente.faltando > 0
-            ? "EDI não recebido"
-            : null,
+          : travados > 0
+            ? "Parse travado"
+            : atrasados > 0
+              ? "EDI em atraso"
+              : null,
       ultimaLeitura: stat?.ultimaLeitura ?? null,
       refs: cliente.refs,
     };
@@ -334,7 +349,8 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
 
   const concluidos = cards.reduce((s, c) => s + c.concluidos, 0);
   const arquivosComErro = cards.reduce((s, c) => s + c.falhas, 0);
-  const pendentes = cards.reduce((s, c) => s + c.pendentes, 0);
+  const pendentes = atrasos.faltando;
+  const travados = atrasos.travados;
   const den = concluidos + arquivosComErro;
   const ids = cards.map((c) => c.id);
   const serie7d = serieDosCards(dia, pontosSerie, ids);
@@ -348,6 +364,7 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
     concluidos,
     arquivosComErro,
     pendentes,
+    travados,
     taxaSucesso: den === 0 ? 0 : Math.round((concluidos / den) * 100),
     vsOntem: {
       concluidos: concluidos - ontem.concluidos,
@@ -355,7 +372,7 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
     },
   };
 
-  return { verificacao, cards, consolidado, serie7d };
+  return { verificacao, cards, consolidado, serie7d, atrasos: atrasos.itens };
 }
 
 const dashMemo = memoTtl(

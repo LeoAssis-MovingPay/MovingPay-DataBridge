@@ -172,8 +172,10 @@ export function listarHorariosEdi(customerId?: number): Promise<HorariosEdi> {
 }
 
 async function listarArquivosAbertosInterno(dia: string, customerId?: number): Promise<ArquivoAberto[]> {
-  const inicio = `${dia} 00:00:00`;
-  const fim = `${dia} 23:59:59`;
+  // Mesma janela de `verificarEdiDoDia`: o que conta como chegada do dia D
+  // tem que ser o mesmo que a deteccao de fila enxerga.
+  const inicio = `${dia} 03:00:00`;
+  const fim = `${somarDias(dia, 1)} 02:59:59`;
   const filtro = customerId ? "AND a.customers_id = ?" : "";
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
 
@@ -300,6 +302,9 @@ export function montarAtrasosEdi(
       const hora = horaDoItem(pendencia.customerId, item.ediRef, horarios);
       item.horario = hora;
       item.atrasado = slaJaVenceu(dia, hora, agora);
+    }
+    for (const item of pendencia.emAberto) {
+      item.horario = horaDoItem(pendencia.customerId, item.ediRef, horarios);
     }
   }
 

@@ -5,7 +5,7 @@ import type { AtrasoEdi, TipoAtraso } from "@/lib/atrasos-edi";
 import type { CardSubadquirente, ConsolidadoEdi, StatusCard } from "@/lib/dashboard-edi";
 import { delta, n, quandoBr } from "@/lib/format";
 import { arquivoComErro, rotuloSituacao } from "@/lib/situacao-edi";
-import type { PendenciaCliente } from "@/lib/verificar-edi";
+import type { EstadoEdi, PendenciaCliente } from "@/lib/verificar-edi";
 
 const ROTULO: Record<StatusCard, string> = {
   operacional: "Ok",
@@ -55,10 +55,41 @@ export function LeituraDia({ consolidado }: { consolidado: ConsolidadoEdi }) {
   if (consolidado.atencao) partes.push(`${n(consolidado.atencao)} em atenção`);
   const atrasos = consolidado.pendentes + consolidado.travados;
   if (atrasos) partes.push(`${n(atrasos)} atraso${atrasos === 1 ? "" : "s"} neste horário`);
+  const naFila = consolidado.ediNaFila + consolidado.ediPendentes;
+  if (naFila) partes.push(`${n(naFila)} EDI na fila`);
+  if (consolidado.ediComErro) partes.push(`${n(consolidado.ediComErro)} EDI com erro`);
   if (consolidado.arquivosComErro) partes.push(`${n(consolidado.arquivosComErro)} arquivo com erro`);
   if (partes.length === 0) partes.push("Nada crítico neste horário");
 
   return <p className="leitura">{partes.join(" · ")}</p>;
+}
+
+/**
+ * Abre o total de EDI esperado por estado. Sem isso o painel mostra só o total
+ * e a operação não distingue quem concluiu de quem está na fila ou não chegou.
+ */
+export function ChegadaEdi({ consolidado }: { consolidado: ConsolidadoEdi }) {
+  const itens: { label: string; valor: number; tom?: "ok" | "aviso" | "erro" }[] = [
+    { label: "EDI esperados", valor: consolidado.ediEsperados },
+    { label: "Concluídos", valor: consolidado.ediConcluidos, tom: consolidado.ediConcluidos > 0 ? "ok" : undefined },
+    { label: "Na fila", valor: consolidado.ediNaFila, tom: consolidado.ediNaFila > 0 ? "aviso" : undefined },
+    { label: "Pendentes", valor: consolidado.ediPendentes, tom: consolidado.ediPendentes > 0 ? "aviso" : undefined },
+    { label: "Com erro", valor: consolidado.ediComErro, tom: consolidado.ediComErro > 0 ? "erro" : undefined },
+    { label: "Não chegou", valor: consolidado.ediNaoChegou, tom: consolidado.ediNaoChegou > 0 ? "aviso" : undefined },
+  ];
+
+  return (
+    <section aria-label="EDI esperados por estado">
+      <dl className="faixa">
+        {itens.map((item) => (
+          <div key={item.label} data-tom={item.tom}>
+            <dt>{item.label}</dt>
+            <dd data-tom={item.tom}>{n(item.valor)}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
 }
 
 export function Consolidado({
@@ -160,6 +191,10 @@ export function CardSub({
         <div data-tom={card.atrasados > 0 ? "aviso" : undefined}>
           <dt>Atraso</dt>
           <dd>{n(card.atrasados)}</dd>
+        </div>
+        <div data-tom={card.ediNaoChegou > 0 ? "aviso" : undefined}>
+          <dt>Não chegou</dt>
+          <dd>{n(card.ediNaoChegou)}</dd>
         </div>
       </dl>
       {card.motivoFalha ? <p className="ficha-nota">{card.motivoFalha}</p> : null}
@@ -295,6 +330,84 @@ export function TabelaExcecao({
   );
 }
 
+const ROTULO_EDI: Record<EstadoEdi, string> = {
+  concluido: "Concluído",
+  na_fila: "Na fila",
+  pendente: "Pendente",
+  erro: "Com erro",
+  nao_chegou: "Não chegou",
+};
+
+/** Erro primeiro, depois o que passou do horário, e só então a fila normal. */
+const PESO_EDI: Record<EstadoEdi, number> = {
+  erro: 0,
+  nao_chegou: 1,
+  na_fila: 2,
+  pendente: 3,
+  concluido: 4,
+};
+
+type LinhaPendencia = {
+  customerId: number;
+  empresa: string | null;
+  ediRef: string;
+  estado: EstadoEdi;
+  arquivos: number;
+  vazios: number;
+  ultimoRecebido: string | null;
+  horario: string;
+  atrasado: boolean;
+};
+
+function linhasDasPendencias(pendencias: PendenciaCliente[]): LinhaPendencia[] {
+  const linhas = pendencias.flatMap((p) => [
+    ...p.faltando.map((f) => ({
+      customerId: p.customerId,
+      empresa: p.empresa,
+      ediRef: f.ediRef,
+      estado: "nao_chegou" as EstadoEdi,
+      arquivos: 0,
+      vazios: f.vazios,
+      ultimoRecebido: f.ultimoRecebido,
+      horario: f.horario ?? "00:00",
+      atrasado: Boolean(f.atrasado),
+    })),
+    ...p.emAberto.map((a) => ({
+      customerId: p.customerId,
+      empresa: p.empresa,
+      ediRef: a.ediRef,
+      estado: a.estado as EstadoEdi,
+      arquivos: a.arquivos,
+      vazios: 0,
+      ultimoRecebido: a.ultimoRecebido,
+      horario: a.horario ?? "00:00",
+      atrasado: false,
+    })),
+  ]);
+
+  return linhas.sort(
+    (a, b) =>
+      PESO_EDI[a.estado] - PESO_EDI[b.estado] ||
+      Number(b.atrasado) - Number(a.atrasado) ||
+      (a.empresa ?? "").localeCompare(b.empresa ?? "", "pt-BR") ||
+      a.ediRef.localeCompare(b.ediRef),
+  );
+}
+
+function detalheLinha(l: LinhaPendencia): string {
+  if (l.estado === "nao_chegou") {
+    if (l.vazios > 0) return `chegou vazio · ${n(l.vazios)} arquivo${l.vazios === 1 ? "" : "s"}`;
+    return l.atrasado ? `não chegou · esperado ${l.horario}` : `no horário · esperado ${l.horario}`;
+  }
+  return `${n(l.arquivos)} arquivo${l.arquivos === 1 ? "" : "s"} · esperado ${l.horario}`;
+}
+
+function tomLinha(estado: EstadoEdi, atrasado: boolean): "erro" | "aviso" | undefined {
+  if (estado === "erro") return "erro";
+  if (estado === "nao_chegou") return atrasado ? "aviso" : undefined;
+  return "aviso";
+}
+
 export function TabelaPendencias({
   pendencias,
   dia,
@@ -302,17 +415,9 @@ export function TabelaPendencias({
   pendencias: PendenciaCliente[];
   dia: string;
 }) {
-  const linhas = pendencias.flatMap((p) =>
-    p.faltando.map((f) => ({
-      customerId: p.customerId,
-      empresa: p.empresa,
-      ediRef: f.ediRef,
-      ultimoRecebido: f.ultimoRecebido,
-      horario: f.horario ?? "00:00",
-      atrasado: Boolean(f.atrasado),
-    })),
-  );
-  const atrasadas = linhas.filter((l) => l.atrasado).length;
+  const linhas = linhasDasPendencias(pendencias);
+  const naoChegou = linhas.filter((l) => l.estado === "nao_chegou").length;
+  const emAberto = linhas.length - naoChegou;
 
   return (
     <section className="painel" id="detalhes" aria-label="Pendências">
@@ -320,28 +425,33 @@ export function TabelaPendencias({
         <h2 className="painel-titulo">Pendências</h2>
         <span className="painel-count">
           {linhas.length === 0
-            ? "Nada em falta"
-            : `${linhas.length} EDI em falta · ${atrasadas} atrasado${atrasadas === 1 ? "" : "s"}`}
+            ? "Nada em aberto"
+            : `${naoChegou} não chegou · ${emAberto} em aberto`}
         </span>
       </div>
+      <p className="painel-nota">
+        Todo EDI esperado que não concluiu. Chegar não é concluir: na fila e pendente são arquivos que já chegaram e
+        ainda estão sendo processados.
+      </p>
       <div className="tabela-wrap painel-tabela">
         <table className="tabela">
           <thead>
             <tr>
               <th>Subadquirente</th>
               <th className="tabela-col-edi">EDI esperado</th>
-              <th>Horário</th>
+              <th>Status</th>
+              <th>Detalhe</th>
               <th className="tabela-col-quando">Último recebido</th>
             </tr>
           </thead>
           <tbody>
             {linhas.length === 0 ? (
               <tr>
-                <td colSpan={4}>Nenhuma pendência neste dia.</td>
+                <td colSpan={5}>Todo EDI esperado concluiu neste dia.</td>
               </tr>
             ) : (
               linhas.map((l) => (
-                <tr key={`${l.customerId}-${l.ediRef}`} data-tom={l.atrasado ? "aviso" : undefined}>
+                <tr key={`${l.customerId}-${l.ediRef}`} data-tom={tomLinha(l.estado, l.atrasado)}>
                   <td>
                     <Link href={`/?data=${dia}&customer=${l.customerId}#detalhes`}>
                       {l.empresa || `Cliente ${l.customerId}`}
@@ -353,10 +463,20 @@ export function TabelaPendencias({
                     <code className="tabela-ref">{l.ediRef}</code>
                   </td>
                   <td>
-                    <span className="badge" data-status={l.atrasado ? "atencao" : "operacional"}>
-                      {l.atrasado ? "Atrasado" : "No horário"} {l.horario}
+                    <span
+                      className="badge"
+                      data-status={
+                        l.estado === "erro"
+                          ? "falha"
+                          : l.estado === "nao_chegou" && !l.atrasado
+                            ? "operacional"
+                            : "atencao"
+                      }
+                    >
+                      {ROTULO_EDI[l.estado]}
                     </span>
                   </td>
+                  <td>{detalheLinha(l)}</td>
                   <td className="tabela-col-quando muted">{quandoBr(l.ultimoRecebido)}</td>
                 </tr>
               ))

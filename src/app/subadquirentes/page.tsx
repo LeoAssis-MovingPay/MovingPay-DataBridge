@@ -1,5 +1,5 @@
 import { AlertaDia } from "@/components/AlertaDia";
-import { Consolidado, LeituraDia, TabelaAtrasos, TabelaExcecao } from "@/components/DashboardEdi";
+import { ChegadaEdi, Consolidado, LeituraDia, TabelaAtrasos, TabelaExcecao } from "@/components/DashboardEdi";
 import { GraficosEdi } from "@/components/GraficosEdi";
 import { FiltrosEdi } from "@/components/FiltrosEdi";
 import { ListaSubadquirentes } from "@/components/ListaSubadquirentes";
@@ -60,6 +60,7 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
               }))}
           />
           <Consolidado consolidado={dashboard.consolidado} compacto />
+          <ChegadaEdi consolidado={dashboard.consolidado} />
           <TabelaAtrasos atrasos={dashboard.atrasos} dia={dia} />
           <GraficosEdi serie={dashboard.serie7d} dia={dia} />
           <TabelaExcecao cards={dashboard.cards} dia={dia} />

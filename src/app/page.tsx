@@ -7,7 +7,7 @@ import { diaBr } from "@/lib/format";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 import { AlertaDia } from "@/components/AlertaDia";
 import { BlocoVendas } from "@/components/BlocoVendas";
-import { CardSub, Consolidado, LeituraDia, TabelaArquivos, TabelaAtrasos, TabelaExcecao, TabelaPendencias } from "@/components/DashboardEdi";
+import { CardSub, ChegadaEdi, Consolidado, LeituraDia, TabelaArquivos, TabelaAtrasos, TabelaExcecao, TabelaPendencias } from "@/components/DashboardEdi";
 import { GraficosEdi } from "@/components/GraficosEdi";
 import { FiltrosEdi } from "@/components/FiltrosEdi";
 import { ReprocessarEdi } from "@/components/ReprocessarEdi";
@@ -119,6 +119,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
             />
           )}
           <Consolidado consolidado={dashboard.consolidado} />
+          <ChegadaEdi consolidado={dashboard.consolidado} />
           <TabelaAtrasos atrasos={dashboard.atrasos} dia={dia} />
           <GraficosEdi serie={dashboard.serie7d} dia={dia} />
           {customerId ? null : <TabelaExcecao cards={dashboard.cards} dia={dia} />}

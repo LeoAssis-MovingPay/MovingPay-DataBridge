@@ -27,6 +27,30 @@ export function arquivoComErro(processado: number | null | undefined, situacao: 
   return s === "file_not_found" || s.includes("erro") || s.includes("fail") || s.includes("falha");
 }
 
+/** Estado de um arquivo EDI. `vazio` é `file_empty`, que o monitor ignora. */
+export type EstadoArquivo = "concluido" | "na_fila" | "pendente" | "erro" | "vazio";
+
+function ehConcluido(processado: number | null | undefined, situacao: string): boolean {
+  if (processado === 1) return true;
+  return situacao === "concluido" || situacao === "concluído" || situacao === "sucesso";
+}
+
+/**
+ * Chegar não é o mesmo que concluir: `processado` 0 é pendente e 2/3 é fila.
+ * Espelha o CASE usado nas consultas para que SQL e TS não divirjam.
+ */
+export function classificarArquivo(
+  processado: number | null | undefined,
+  situacao: string | null | undefined,
+): EstadoArquivo {
+  if (ehArquivoVazio(situacao)) return "vazio";
+  if (arquivoComErro(processado, situacao)) return "erro";
+  const s = (situacao ?? "").trim().toLowerCase();
+  if (ehConcluido(processado, s)) return "concluido";
+  if (processado === 2 || processado === 3 || s === "na_fila") return "na_fila";
+  return "pendente";
+}
+
 export function rotuloSituacao(valor: string | null | undefined): string {
   const bruto = valor?.trim() ?? "";
   if (!bruto) return "";

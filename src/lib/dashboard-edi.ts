@@ -17,11 +17,17 @@ export type CardSubadquirente = {
   concluidos: number;
   falhas: number;
   processando: number;
-  pendentes: number;
   atrasados: number;
   travados: number;
   totalArquivos: number;
   taxaSucesso: number;
+  /** Esperados do dia pelo vinculo SFTP, abertos por estado do que chegou. */
+  ediEsperados: number;
+  ediConcluidos: number;
+  ediNaFila: number;
+  ediPendentes: number;
+  ediComErro: number;
+  ediNaoChegou: number;
   motivoFalha: string | null;
   ultimaLeitura: string | null;
   refs: string[];
@@ -38,6 +44,12 @@ export type ConsolidadoEdi = {
   travados: number;
   taxaSucesso: number;
   vsOntem: { concluidos: number; erros: number };
+  ediEsperados: number;
+  ediConcluidos: number;
+  ediNaFila: number;
+  ediPendentes: number;
+  ediComErro: number;
+  ediNaoChegou: number;
 };
 
 export type PontoSerieEdi = {
@@ -45,6 +57,10 @@ export type PontoSerieEdi = {
   concluidos: number;
   erros: number;
 };
+
+type CampoNumericoDoCard = {
+  [K in keyof CardSubadquirente]: CardSubadquirente[K] extends number ? K : never;
+}[keyof CardSubadquirente];
 
 type StatArquivo = {
   id: number;
@@ -315,7 +331,8 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
     const concluidos = stat?.concluidos ?? 0;
     const falhas = stat?.falhas ?? 0;
     const processando = Math.max(0, totalArquivos - concluidos - falhas);
-    const denominador = concluidos + falhas;
+    // O que esta na fila conta no denominador: senao um dia inteiro travado marca 100%.
+    const denominador = concluidos + falhas + processando;
     const atrasoCliente = atrasos.porCliente.get(cliente.customerId);
     const atrasados = atrasoCliente?.atrasados ?? 0;
     const travados = atrasoCliente?.travados ?? 0;
@@ -326,11 +343,16 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
       concluidos,
       falhas,
       processando,
-      pendentes: cliente.faltando,
       atrasados,
       travados,
       totalArquivos,
       taxaSucesso: denominador === 0 ? 0 : Math.round((concluidos / denominador) * 100),
+      ediEsperados: cliente.esperados,
+      ediConcluidos: cliente.concluidos,
+      ediNaFila: cliente.naFila,
+      ediPendentes: cliente.pendentes,
+      ediComErro: cliente.comErro,
+      ediNaoChegou: cliente.faltando,
       motivoFalha:
         falhas > 0
           ? rotuloSituacao(stat?.motivoFalha) || "Falha no processamento"
@@ -338,7 +360,9 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
             ? "Parse travado"
             : atrasados > 0
               ? "EDI em atraso"
-              : null,
+              : cliente.naFila + cliente.pendentes > 0
+                ? "EDI na fila"
+                : null,
       ultimaLeitura: stat?.ultimaLeitura ?? null,
       refs: cliente.refs,
     };
@@ -347,11 +371,13 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
 
   cards.sort(ordem);
 
-  const concluidos = cards.reduce((s, c) => s + c.concluidos, 0);
-  const arquivosComErro = cards.reduce((s, c) => s + c.falhas, 0);
+  const soma = (campo: CampoNumericoDoCard) => cards.reduce((s, c) => s + c[campo], 0);
+
+  const concluidos = soma("concluidos");
+  const arquivosComErro = soma("falhas");
   const pendentes = atrasos.faltando;
   const travados = atrasos.travados;
-  const den = concluidos + arquivosComErro;
+  const den = concluidos + arquivosComErro + soma("processando");
   const ids = cards.map((c) => c.id);
   const serie7d = serieDosCards(dia, pontosSerie, ids);
   const ontem = serie7d[serie7d.length - 2] ?? { concluidos: 0, erros: 0 };
@@ -370,6 +396,12 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
       concluidos: concluidos - ontem.concluidos,
       erros: arquivosComErro - ontem.erros,
     },
+    ediEsperados: soma("ediEsperados"),
+    ediConcluidos: soma("ediConcluidos"),
+    ediNaFila: soma("ediNaFila"),
+    ediPendentes: soma("ediPendentes"),
+    ediComErro: soma("ediComErro"),
+    ediNaoChegou: soma("ediNaoChegou"),
   };
 
   return { verificacao, cards, consolidado, serie7d, atrasos: atrasos.itens };

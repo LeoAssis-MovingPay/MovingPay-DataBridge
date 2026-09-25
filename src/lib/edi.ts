@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { cache } from "react";
 import { ACQUIRERS, resolveAcquirer, type Acquirer } from "@/lib/acquirers";
 import { query } from "@/lib/db";
+import { somarDias } from "@/lib/periodo";
 
 export type Estado = "concluido" | "processando" | "aguardando" | "erro";
 
@@ -40,41 +41,6 @@ function classificar(processado: number | null): Estado {
     default:
       return "aguardando";
   }
-}
-
-/** Data de hoje no fuso de operacao da MovingPay, no formato YYYY-MM-DD. */
-export function hojeSaoPaulo(agora = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Sao_Paulo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(agora);
-}
-
-/** Hora atual em America/Sao_Paulo, no formato HH:mm. */
-export function horaSaoPaulo(agora = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "America/Sao_Paulo",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(agora);
-  const hora = parts.find((p) => p.type === "hour")?.value ?? "00";
-  const minuto = parts.find((p) => p.type === "minute")?.value ?? "00";
-  return `${hora.padStart(2, "0")}:${minuto.padStart(2, "0")}`;
-}
-
-export function somarDias(dia: string, delta: number): string {
-  const [ano, mes, d] = dia.split("-").map(Number);
-  const base = new Date(Date.UTC(ano, mes - 1, d));
-  base.setUTCDate(base.getUTCDate() + delta);
-  return base.toISOString().slice(0, 10);
-}
-
-/** D-1 em America/Sao_Paulo — a data de referencia da TaskVerificarEdi. */
-export function diaAnteriorSaoPaulo(): string {
-  return somarDias(hojeSaoPaulo(), -1);
 }
 
 function proximoDia(dia: string): string {

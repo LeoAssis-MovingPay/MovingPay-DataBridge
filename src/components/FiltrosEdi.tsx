@@ -1,15 +1,17 @@
 "use client";
 
 import type { Subadquirente } from "@/lib/subadquirentes";
+import type { Periodo } from "@/lib/periodo";
+import { AtalhosPeriodo, FiltroPeriodo } from "@/components/FiltroPeriodo";
 import { SeletorBusca } from "@/components/SeletorBusca";
 
 export function FiltrosEdi({
-  dia,
+  periodo,
   customerId,
   subadquirentes,
   destino = "/",
 }: {
-  dia: string;
+  periodo: Periodo;
   customerId?: number;
   subadquirentes?: Subadquirente[];
   destino?: string;
@@ -19,12 +21,10 @@ export function FiltrosEdi({
   }
 
   return (
-    <form className="filtros" action={destino} method="get">
+    // A chave sincroniza os campos com a URL depois de navegar.
+    <form key={`${periodo.de}:${periodo.ate}`} className="filtros" action={destino} method="get">
       <div className="filtros-barra">
-        <label className="filtro">
-          <span>Dia</span>
-          <input type="date" name="data" defaultValue={dia} onChange={(e) => enviar(e.currentTarget.form!)} />
-        </label>
+        <FiltroPeriodo periodo={periodo} onMudou={enviar} />
         {subadquirentes ? (
           <div className="filtro">
             <span>Sub</span>
@@ -37,6 +37,7 @@ export function FiltrosEdi({
           </div>
         ) : null}
       </div>
+      <AtalhosPeriodo periodo={periodo} destino={destino} extra={{ customer: customerId }} />
     </form>
   );
 }

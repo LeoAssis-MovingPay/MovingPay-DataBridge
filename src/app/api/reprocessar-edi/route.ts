@@ -1,25 +1,31 @@
 import { BackofficeHttpError } from "@/lib/backoffice-http";
 import { DbUnavailableError } from "@/lib/db";
+import { normalizarPeriodo } from "@/lib/periodo";
 import { reprocessarEdisEmMassa } from "@/lib/reprocessar-edi";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+type Corpo = { de?: unknown; ate?: unknown; dia?: unknown; customerId?: unknown; ids?: unknown };
 
 function diaValido(valor: unknown): valor is string {
   return typeof valor === "string" && /^\d{4}-\d{2}-\d{2}$/.test(valor);
 }
 
 export async function POST(request: Request) {
-  let body: { dia?: unknown; customerId?: unknown; ids?: unknown };
+  let body: Corpo;
   try {
-    body = (await request.json()) as { dia?: unknown; customerId?: unknown; ids?: unknown };
+    body = (await request.json()) as Corpo;
   } catch {
     return Response.json({ ok: false, erro: "JSON invalido." }, { status: 400 });
   }
 
-  if (!diaValido(body.dia)) {
-    return Response.json({ ok: false, erro: "Informe o dia (AAAA-MM-DD)." }, { status: 400 });
+  const de = diaValido(body.de) ? body.de : diaValido(body.dia) ? body.dia : undefined;
+  const ate = diaValido(body.ate) ? body.ate : de;
+  if (!de || !ate) {
+    return Response.json({ ok: false, erro: "Informe o periodo (AAAA-MM-DD)." }, { status: 400 });
   }
+  const periodo = normalizarPeriodo(de, ate);
 
   const customerId =
     typeof body.customerId === "number" && Number.isInteger(body.customerId) && body.customerId > 0
@@ -33,7 +39,7 @@ export async function POST(request: Request) {
     : undefined;
 
   try {
-    const resultado = await reprocessarEdisEmMassa({ dia: body.dia, customerId, ids });
+    const resultado = await reprocessarEdisEmMassa({ periodo, customerId, ids });
     return Response.json({ ok: true, ...resultado });
   } catch (erro) {
     if (erro instanceof BackofficeHttpError) {

@@ -4,12 +4,12 @@ import { getBackofficeJson, linhasAdonis, BackofficeHttpError } from "@/lib/back
 import { resolveAcquirerByCodigo } from "@/lib/acquirers";
 import { ehBandeiraBacen, sqlBandeiraBacen } from "@/lib/bandeiras-bacen";
 import { query, queryAuth, DbUnavailableError } from "@/lib/db";
-import { somarDias } from "@/lib/edi";
+import { janelaCivil, janelaEdi, type Periodo } from "@/lib/periodo";
 import { rotuloSituacao } from "@/lib/situacao-edi";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 
 export type FiltroVendas = {
-  dia: string;
+  periodo: Periodo;
   customerId?: number;
   codigoAdquirente?: string;
   bandeira?: string;
@@ -153,7 +153,7 @@ type AggRow = {
 };
 
 function janela(filtro: FiltroVendas) {
-  return { inicio: `${filtro.dia} 00:00:00`, fim: `${filtro.dia} 23:59:59` };
+  return janelaCivil(filtro.periodo);
 }
 
 async function agregarNoReplica(filtro: FiltroVendas, customerIds: number[]): Promise<AggRow[]> {
@@ -259,7 +259,7 @@ export const listarNaoConciliadas = cache(async (filtro: FiltroVendas): Promise<
     );
   }
 
-  const arquivos = await arquivosEdiDoCliente(filtro.customerId, filtro.dia);
+  const arquivos = await arquivosEdiDoCliente(filtro.customerId, filtro.periodo);
 
   return rows.map((r) => {
     const nsu = texto(r.nsu);
@@ -298,9 +298,8 @@ function prefixosEdi(codigo: string): string[] {
   return acq ? [acq.referencia] : [];
 }
 
-async function arquivosEdiDoCliente(customerId: number, dia: string): Promise<ArquivoEdiDia[]> {
-  const inicio = `${dia} 03:00:00`;
-  const fim = `${somarDias(dia, 1)} 02:59:59`;
+async function arquivosEdiDoCliente(customerId: number, periodo: Periodo): Promise<ArquivoEdiDia[]> {
+  const { inicio, fim } = janelaEdi(periodo);
   try {
     return (
       await queryAuth<ArquivoEdiDia>(

@@ -3,6 +3,7 @@
 import { IcoNav, type IcoNavId } from "@/components/IcoNav";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { recorteDaUrl } from "@/lib/periodo";
 
 type Resultado = {
   href: string;
@@ -21,8 +22,7 @@ const PAGINAS: Resultado[] = [
 export function NavbarBusca() {
   const router = useRouter();
   const search = useSearchParams();
-  const data = search.get("data");
-  const qs = data && /^\d{4}-\d{2}-\d{2}$/.test(data) ? `?data=${data}` : "";
+  const qs = recorteDaUrl(search);
 
   const [q, setQ] = useState("");
   const [aberto, setAberto] = useState(false);

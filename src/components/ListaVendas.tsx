@@ -3,16 +3,17 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { brl, n } from "@/lib/format";
+import { comPeriodo, type Periodo } from "@/lib/periodo";
 import type { LinhaVenda } from "@/lib/vendas";
 
 export function ListaVendas({
   linhas,
-  dia,
+  periodo,
   codigoAdquirente,
   bandeira,
 }: {
   linhas: LinhaVenda[];
-  dia: string;
+  periodo: Periodo;
   codigoAdquirente?: string;
   bandeira?: string;
 }) {
@@ -25,10 +26,12 @@ export function ListaVendas({
   }, [linhas, busca]);
 
   function href(id: number) {
-    const q = new URLSearchParams({ data: dia, customer: String(id) });
-    if (codigoAdquirente) q.set("adquirente", codigoAdquirente);
-    if (bandeira) q.set("bandeira", bandeira);
-    return `/vendas?${q.toString()}#nao-conciliadas`;
+    return comPeriodo(
+      "/vendas",
+      periodo,
+      { customer: id, adquirente: codigoAdquirente, bandeira },
+      "nao-conciliadas",
+    );
   }
 
   return (

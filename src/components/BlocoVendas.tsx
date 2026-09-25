@@ -2,19 +2,27 @@ import Link from "next/link";
 import { Kpi } from "@/components/DashboardEdi";
 import { TabelaNaoConciliadas } from "@/components/TabelaNaoConciliadas";
 import { brl, n } from "@/lib/format";
+import { comPeriodo, rotuloPeriodo, type Periodo } from "@/lib/periodo";
 import type { ConsolidadoVendas, LinhaVenda, VendaNaoConciliada } from "@/lib/vendas";
 
-export function LeituraVendas({ consolidado }: { consolidado: ConsolidadoVendas }) {
+export function LeituraVendas({
+  consolidado,
+  periodo,
+}: {
+  consolidado: ConsolidadoVendas;
+  periodo: Periodo;
+}) {
   const sem = consolidado.vendas - consolidado.conciliadas;
+  const recorte = rotuloPeriodo(periodo);
   if (!consolidado.vendas) {
-    return <p className="leitura">Sem vendas BACEN neste dia</p>;
+    return <p className="leitura">{recorte} · sem vendas BACEN</p>;
   }
   if (sem === 0) {
-    return <p className="leitura">Todas as vendas conciliadas pelo EDI</p>;
+    return <p className="leitura">{recorte} · todas as vendas conciliadas pelo EDI</p>;
   }
   return (
     <p className="leitura">
-      {n(sem)} venda{sem === 1 ? "" : "s"} sem resolução EDI · {consolidado.percentual}% conciliado
+      {recorte} · {n(sem)} venda{sem === 1 ? "" : "s"} sem resolução EDI · {consolidado.percentual}% conciliado
     </p>
   );
 }
@@ -25,25 +33,25 @@ function tomPercentual(percentual: number, vendas: number) {
 }
 
 export function BlocoVendas({
-  dia,
+  periodo,
   customerId,
   consolidado,
   linhas,
   pendentes,
 }: {
-  dia: string;
+  periodo: Periodo;
   customerId?: number;
   consolidado: ConsolidadoVendas;
   linhas: LinhaVenda[];
   pendentes: VendaNaoConciliada[];
 }) {
   const excecoes = linhas.filter((l) => l.vendas > 0 && l.percentual < 100).slice(0, 12);
-  const hrefVendas = customerId ? `/vendas?data=${dia}&customer=${customerId}` : `/vendas?data=${dia}`;
+  const hrefVendas = comPeriodo("/vendas", periodo, { customer: customerId });
 
   return (
     <section className="bloco" id="vendas">
       <h2 className="secao">Vendas</h2>
-      <LeituraVendas consolidado={consolidado} />
+      <LeituraVendas consolidado={consolidado} periodo={periodo} />
       <section className="kpis kpis-um" aria-label="Conciliação de vendas">
         <Kpi
           ico="pct"
@@ -80,7 +88,9 @@ export function BlocoVendas({
                   excecoes.map((l) => (
                     <tr key={l.id} data-tom={l.percentual < 80 ? "erro" : "aviso"}>
                       <td>
-                        <Link href={`/vendas?data=${dia}&customer=${l.id}#nao-conciliadas`}>{l.nome}</Link>
+                        <Link href={comPeriodo("/vendas", periodo, { customer: l.id }, "nao-conciliadas")}>
+                          {l.nome}
+                        </Link>
                         <br />
                         <span className="muted">#{l.id}</span>
                       </td>

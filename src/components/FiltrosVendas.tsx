@@ -1,11 +1,13 @@
 "use client";
 
 import type { OpcaoFiltro } from "@/lib/vendas";
+import type { Periodo } from "@/lib/periodo";
 import type { Subadquirente } from "@/lib/subadquirentes";
+import { AtalhosPeriodo, FiltroPeriodo } from "@/components/FiltroPeriodo";
 import { SeletorBusca } from "@/components/SeletorBusca";
 
 export function FiltrosVendas({
-  dia,
+  periodo,
   customerId,
   codigoAdquirente,
   bandeira,
@@ -13,7 +15,7 @@ export function FiltrosVendas({
   adquirentes,
   bandeiras,
 }: {
-  dia: string;
+  periodo: Periodo;
   customerId?: number;
   codigoAdquirente?: string;
   bandeira?: string;
@@ -26,12 +28,9 @@ export function FiltrosVendas({
   }
 
   return (
-    <form className="filtros" action="/vendas" method="get">
+    <form key={`${periodo.de}:${periodo.ate}`} className="filtros" action="/vendas" method="get">
       <div className="filtros-barra">
-        <label className="filtro">
-          <span>Dia</span>
-          <input type="date" name="data" defaultValue={dia} onChange={(e) => enviar(e.currentTarget.form!)} />
-        </label>
+        <FiltroPeriodo periodo={periodo} onMudou={enviar} />
         <div className="filtro">
           <span>Sub</span>
           <SeletorBusca
@@ -55,6 +54,11 @@ export function FiltrosVendas({
           <SeletorBusca name="bandeira" valor={bandeira ?? ""} opcoes={bandeiras} onEscolheu={enviar} />
         </div>
       </div>
+      <AtalhosPeriodo
+        periodo={periodo}
+        destino="/vendas"
+        extra={{ customer: customerId, adquirente: codigoAdquirente, bandeira }}
+      />
     </form>
   );
 }

@@ -498,12 +498,17 @@ a:hover {
 .filtros {
   display: flex;
   flex: 0 1 auto;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 100%;
 }
 
 .filtros-barra {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
+  max-width: 100%;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -526,6 +531,32 @@ a:hover {
 
 .filtro span {
   flex-shrink: 0;
+}
+
+.filtros-atalhos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.filtros-atalhos a {
+  padding: 5px 9px;
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.filtros-atalhos a:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.filtros-atalhos a[data-ativo="sim"] {
+  background: var(--accent);
+  color: #fff;
 }
 
 .filtros input,
@@ -1479,10 +1510,16 @@ a:hover {
   font-size: 12px;
 }
 
+.tabela-col-dia,
 .tabela-col-edi,
 .tabela-col-quando {
   width: 1%;
   white-space: nowrap;
+}
+
+.tabela-col-dia {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .tabela-col-quando {

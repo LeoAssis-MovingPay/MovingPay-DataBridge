@@ -6,8 +6,7 @@ import { FiltrosVendas } from "@/components/FiltrosVendas";
 import { ListaVendas } from "@/components/ListaVendas";
 import { TabelaNaoConciliadas } from "@/components/TabelaNaoConciliadas";
 import { DbUnavailableError } from "@/lib/db";
-import { diaAnteriorSaoPaulo } from "@/lib/edi";
-import { diaBr } from "@/lib/format";
+import { comPeriodo, lerPeriodo, rotuloPeriodo } from "@/lib/periodo";
 import { ehBandeiraBacen } from "@/lib/bandeiras-bacen";
 import {
   brl,
@@ -32,15 +31,14 @@ export default async function VendasPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const params = await searchParams;
-  const diaParam = typeof params.data === "string" ? params.data : undefined;
-  const dia = diaParam && /^\d{4}-\d{2}-\d{2}$/.test(diaParam) ? diaParam : diaAnteriorSaoPaulo();
+  const periodo = lerPeriodo(params);
   const customerParam = typeof params.customer === "string" ? params.customer : undefined;
   const customerId = customerParam && /^\d+$/.test(customerParam) ? Number(customerParam) : undefined;
   const codigoAdquirente =
     typeof params.adquirente === "string" && params.adquirente.trim() ? params.adquirente.trim() : undefined;
   const bandeiraParam = typeof params.bandeira === "string" && params.bandeira.trim() ? params.bandeira.trim() : undefined;
   const bandeira = bandeiraParam && ehBandeiraBacen(bandeiraParam) ? bandeiraParam : undefined;
-  const filtro = { dia, customerId, codigoAdquirente, bandeira };
+  const filtro = { periodo, customerId, codigoAdquirente, bandeira };
 
   let erro: DbUnavailableError | null = null;
   let painel: Awaited<ReturnType<typeof montarVendas>> | null = null;
@@ -69,7 +67,7 @@ export default async function VendasPage({
   const alertas = (painel?.linhas ?? [])
     .filter((l) => l.vendas > 0 && l.percentual < 80)
     .map((l) => ({
-      href: `/vendas?data=${dia}&customer=${l.id}#nao-conciliadas`,
+      href: comPeriodo("/vendas", periodo, { customer: l.id }, "nao-conciliadas"),
       titulo: l.nome,
       detalhe: `${n(l.vendas - l.conciliadas)} sem resolução`,
       marca: `${l.percentual}%`,
@@ -82,16 +80,16 @@ export default async function VendasPage({
         <div className="topo-titulo">
           <h1>Vendas</h1>
           {c ? (
-            <LeituraVendas consolidado={c} />
+            <LeituraVendas consolidado={c} periodo={periodo} />
           ) : (
             <p className="sub">
-              {diaBr(dia)}
+              {rotuloPeriodo(periodo)}
               {escolhida ? ` · ${escolhida.nome}` : ""}
             </p>
           )}
         </div>
         <FiltrosVendas
-          dia={dia}
+          periodo={periodo}
           customerId={customerId}
           codigoAdquirente={codigoAdquirente}
           bandeira={bandeira}
@@ -110,7 +108,7 @@ export default async function VendasPage({
 
       {customerId ? (
         <p className="nota">
-          <Link href={`/vendas?data=${dia}`}>Todas as subadquirentes</Link>
+          <Link href={comPeriodo("/vendas", periodo)}>Todas as subadquirentes</Link>
         </p>
       ) : (
         <AlertaDia titulo="com conciliação EDI abaixo de 80%" itens={alertas} />
@@ -141,7 +139,7 @@ export default async function VendasPage({
         ) : (
           <ListaVendas
             linhas={painel.linhas}
-            dia={dia}
+            periodo={periodo}
             codigoAdquirente={codigoAdquirente}
             bandeira={bandeira}
           />

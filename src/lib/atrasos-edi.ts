@@ -1,7 +1,7 @@
 import { resolveAcquirer } from "@/lib/acquirers";
 import { DbUnavailableError, query, queryAuth } from "@/lib/db";
-import { horaSaoPaulo, hojeSaoPaulo, somarDias } from "@/lib/edi";
 import { memoTtl } from "@/lib/memo";
+import { horaSaoPaulo, hojeSaoPaulo, janelaEdi, somarDias, sqlDiaRef, type Periodo } from "@/lib/periodo";
 import { SQL_SEM_VAZIO } from "@/lib/situacao-edi";
 import type { PendenciaCliente } from "@/lib/verificar-edi";
 
@@ -14,6 +14,8 @@ export type TipoAtraso = "faltando" | "travado" | "fila";
 
 export type AtrasoEdi = {
   tipo: TipoAtraso;
+  /** Dia de referencia do EDI, que e o que define o SLA. */
+  dia: string;
   customerId: number;
   empresa: string | null;
   ediRef: string;
@@ -48,6 +50,8 @@ export type ArquivoAberto = {
   queue: number | null;
   started_at: string | null;
   created_at: string | null;
+  /** Dia a que o arquivo pertence pela janela das 03:00. */
+  dia_ref: string;
 };
 
 function codigoMysql(erro: unknown): string {
@@ -171,13 +175,13 @@ export function listarHorariosEdi(customerId?: number): Promise<HorariosEdi> {
   return comTempo(horariosMemo(customerId), 2500, { porAcquirer: new Map(), porCliente: new Map() });
 }
 
-async function listarArquivosAbertosInterno(dia: string, customerId?: number): Promise<ArquivoAberto[]> {
-  // Mesma janela de `verificarEdiDoDia`: o que conta como chegada do dia D
+async function listarArquivosAbertosInterno(periodo: Periodo, customerId?: number): Promise<ArquivoAberto[]> {
+  // Mesma janela de `verificarEdiDoPeriodo`: o que conta como chegada do dia D
   // tem que ser o mesmo que a deteccao de fila enxerga.
-  const inicio = `${dia} 03:00:00`;
-  const fim = `${somarDias(dia, 1)} 02:59:59`;
+  const { inicio, fim } = janelaEdi(periodo);
   const filtro = customerId ? "AND a.customers_id = ?" : "";
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
+  const diaRef = `${sqlDiaRef("a.created_at")} AS dia_ref`;
 
   try {
     return await queryAuth<ArquivoAberto>(
@@ -190,7 +194,8 @@ async function listarArquivosAbertosInterno(dia: string, customerId?: number): P
          a.percent,
          a.queue,
          a.started_at,
-         a.created_at
+         a.created_at,
+         ${diaRef}
        FROM arquivos a
        WHERE a.deleted_at IS NULL
          AND a.referencia LIKE 'EDI\\_%'
@@ -199,13 +204,14 @@ async function listarArquivosAbertosInterno(dia: string, customerId?: number): P
          AND a.created_at <= ?
          AND IFNULL(a.processado, 0) IN (0, 2, 3)
          ${filtro}
-       LIMIT 200`,
+       ORDER BY a.created_at DESC
+       LIMIT 400`,
       params,
     );
   } catch (erro) {
     if (codigoMysql(erro) !== "ER_BAD_FIELD_ERROR") throw erro;
     return queryAuth<ArquivoAberto>(
-      `SELECT a.id, a.customers_id, a.referencia, a.arquivo, a.processado, a.created_at
+      `SELECT a.id, a.customers_id, a.referencia, a.arquivo, a.processado, a.created_at, ${diaRef}
        FROM arquivos a
        WHERE a.deleted_at IS NULL
          AND a.referencia LIKE 'EDI\\_%'
@@ -213,14 +219,15 @@ async function listarArquivosAbertosInterno(dia: string, customerId?: number): P
          AND a.created_at <= ?
          AND IFNULL(a.processado, 0) IN (0, 2, 3)
          ${filtro}
-       LIMIT 200`,
+       ORDER BY a.created_at DESC
+       LIMIT 400`,
       params,
     ).then((rows) => rows.map((r) => ({ ...r, percent: null, queue: null, started_at: null })));
   }
 }
 
-export function listarArquivosAbertos(dia: string, customerId?: number): Promise<ArquivoAberto[]> {
-  return comTempo(listarArquivosAbertosInterno(dia, customerId), 2500, []);
+export function listarArquivosAbertos(periodo: Periodo, customerId?: number): Promise<ArquivoAberto[]> {
+  return comTempo(listarArquivosAbertosInterno(periodo, customerId), 2500, []);
 }
 
 function rotuloMinutos(minutos: number): string {
@@ -233,7 +240,6 @@ function rotuloMinutos(minutos: number): string {
 
 function classificarAberto(
   arquivo: ArquivoAberto,
-  dia: string,
   agora: Date,
   horarios: HorariosEdi,
   nomes: Map<number, string | null>,
@@ -242,6 +248,7 @@ function classificarAberto(
   const naFila = processado === 2 || processado === 3 || Number(arquivo.queue ?? 0) === 1;
   const ediRef = String(arquivo.referencia ?? "EDI");
   const cid = Number(arquivo.customers_id);
+  const dia = String(arquivo.dia_ref ?? "").slice(0, 10);
   const horario = horaDoItem(cid, ediRef, horarios);
   const desde = arquivo.started_at || arquivo.created_at;
   const minutos = minutosDesde(desde, agora);
@@ -252,6 +259,7 @@ function classificarAberto(
     const pct = arquivo.percent == null ? null : Number(arquivo.percent);
     return {
       tipo: "travado",
+      dia,
       customerId: cid,
       empresa,
       ediRef,
@@ -270,6 +278,7 @@ function classificarAberto(
 
   return {
     tipo: "fila",
+    dia,
     customerId: cid,
     empresa,
     ediRef,
@@ -289,7 +298,6 @@ function ordem(a: AtrasoEdi, b: AtrasoEdi): number {
 }
 
 export function montarAtrasosEdi(
-  dia: string,
   pendencias: PendenciaCliente[],
   horarios: HorariosEdi,
   abertos: ArquivoAberto[],
@@ -301,7 +309,7 @@ export function montarAtrasosEdi(
     for (const item of pendencia.faltando) {
       const hora = horaDoItem(pendencia.customerId, item.ediRef, horarios);
       item.horario = hora;
-      item.atrasado = slaJaVenceu(dia, hora, agora);
+      item.atrasado = slaJaVenceu(item.dia, hora, agora);
     }
     for (const item of pendencia.emAberto) {
       item.horario = horaDoItem(pendencia.customerId, item.ediRef, horarios);
@@ -313,24 +321,26 @@ export function montarAtrasosEdi(
   for (const pendencia of pendencias) {
     for (const item of pendencia.faltando) {
       if (!item.atrasado) continue;
+      const horario = item.horario ?? "00:00";
       itens.push({
         tipo: "faltando",
+        dia: item.dia,
         customerId: pendencia.customerId,
         empresa: pendencia.empresa,
         ediRef: item.ediRef,
         arquivoId: null,
         arquivo: null,
-        detalhe: `não chegou · esperado ${item.horario ?? "00:00"}`,
-        horario: item.horario ?? "00:00",
+        detalhe: `não chegou · esperado ${horario}`,
+        horario,
         desde: item.ultimoRecebido,
-        minutos: minutosAposSla(dia, item.horario ?? "00:00", agora),
+        minutos: minutosAposSla(item.dia, horario, agora),
         percent: null,
       });
     }
   }
 
   for (const arquivo of abertos) {
-    const atraso = classificarAberto(arquivo, dia, agora, horarios, nomes);
+    const atraso = classificarAberto(arquivo, agora, horarios, nomes);
     if (atraso) itens.push(atraso);
   }
 

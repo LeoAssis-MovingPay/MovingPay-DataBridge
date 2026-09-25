@@ -3,7 +3,8 @@ import type { ArquivoApi } from "@/lib/arquivos-api";
 import { ReprocessarUm } from "@/components/ReprocessarEdi";
 import type { AtrasoEdi, TipoAtraso } from "@/lib/atrasos-edi";
 import type { CardSubadquirente, ConsolidadoEdi, StatusCard } from "@/lib/dashboard-edi";
-import { delta, n, quandoBr } from "@/lib/format";
+import { delta, diaBr, n, quandoBr } from "@/lib/format";
+import { comPeriodo, ehDiaUnico, rotuloPeriodo, type Periodo } from "@/lib/periodo";
 import { arquivoComErro, rotuloSituacao } from "@/lib/situacao-edi";
 import type { EstadoEdi, PendenciaCliente } from "@/lib/verificar-edi";
 
@@ -49,17 +50,18 @@ export function Kpi({
   );
 }
 
-export function LeituraDia({ consolidado }: { consolidado: ConsolidadoEdi }) {
-  const partes: string[] = [];
+export function LeituraDia({ consolidado, periodo }: { consolidado: ConsolidadoEdi; periodo: Periodo }) {
+  const escopo = ehDiaUnico(periodo) ? "neste horário" : "no período";
+  const partes: string[] = [rotuloPeriodo(periodo)];
   if (consolidado.falhas) partes.push(`${n(consolidado.falhas)} sub com falha`);
   if (consolidado.atencao) partes.push(`${n(consolidado.atencao)} em atenção`);
   const atrasos = consolidado.pendentes + consolidado.travados;
-  if (atrasos) partes.push(`${n(atrasos)} atraso${atrasos === 1 ? "" : "s"} neste horário`);
+  if (atrasos) partes.push(`${n(atrasos)} atraso${atrasos === 1 ? "" : "s"} ${escopo}`);
   const naFila = consolidado.ediNaFila + consolidado.ediPendentes;
   if (naFila) partes.push(`${n(naFila)} EDI na fila`);
   if (consolidado.ediComErro) partes.push(`${n(consolidado.ediComErro)} EDI com erro`);
   if (consolidado.arquivosComErro) partes.push(`${n(consolidado.arquivosComErro)} arquivo com erro`);
-  if (partes.length === 0) partes.push("Nada crítico neste horário");
+  if (partes.length === 1) partes.push(`Nada crítico ${escopo}`);
 
   return <p className="leitura">{partes.join(" · ")}</p>;
 }
@@ -153,11 +155,11 @@ export function Consolidado({
 
 export function CardSub({
   card,
-  dia,
+  periodo,
   atualizacao,
 }: {
   card: CardSubadquirente;
-  dia: string;
+  periodo: Periodo;
   atualizacao: string;
 }) {
   return (
@@ -201,13 +203,13 @@ export function CardSub({
       <p className="ficha-rodape">
         Última leitura {atualizacao}
         {" · "}
-        <Link href={`/?data=${dia}&customer=${card.id}#detalhes`}>Arquivos</Link>
+        <Link href={comPeriodo("/", periodo, { customer: card.id }, "detalhes")}>Arquivos</Link>
       </p>
     </article>
   );
 }
 
-export function TabelaArquivos({ arquivos, dia }: { arquivos: ArquivoApi[]; dia: string }) {
+export function TabelaArquivos({ arquivos, periodo }: { arquivos: ArquivoApi[]; periodo: Periodo }) {
   return (
     <div className="tabela-wrap">
       <table className="tabela">
@@ -227,7 +229,7 @@ export function TabelaArquivos({ arquivos, dia }: { arquivos: ArquivoApi[]; dia:
         <tbody>
           {arquivos.length === 0 ? (
             <tr>
-              <td colSpan={9}>Nenhum arquivo EDI neste dia.</td>
+              <td colSpan={9}>Nenhum arquivo EDI neste recorte.</td>
             </tr>
           ) : (
             arquivos.map((a) => (
@@ -258,7 +260,7 @@ export function TabelaArquivos({ arquivos, dia }: { arquivos: ArquivoApi[]; dia:
                 </td>
                 <td>{a.createdAt || "—"}</td>
                 <td>
-                  {arquivoComErro(a.processado, a.situacao) ? <ReprocessarUm id={a.id} dia={dia} /> : "—"}
+                  {arquivoComErro(a.processado, a.situacao) ? <ReprocessarUm id={a.id} periodo={periodo} /> : "—"}
                 </td>
               </tr>
             ))
@@ -271,15 +273,15 @@ export function TabelaArquivos({ arquivos, dia }: { arquivos: ArquivoApi[]; dia:
 
 export function TabelaExcecao({
   cards,
-  dia,
+  periodo,
 }: {
   cards: CardSubadquirente[];
-  dia: string;
+  periodo: Periodo;
 }) {
   const linhas = cards.filter((c) => c.status !== "operacional");
 
   return (
-    <section className="painel" aria-label="Exceções do dia">
+    <section className="painel" aria-label="Exceções do recorte">
       <div className="painel-barra">
         <h2 className="painel-titulo">Exceções</h2>
         <span className="painel-count">{linhas.length} para resolver</span>
@@ -299,13 +301,13 @@ export function TabelaExcecao({
           <tbody>
             {linhas.length === 0 ? (
               <tr>
-                <td colSpan={6}>Nenhuma exceção neste horário.</td>
+                <td colSpan={6}>Nenhuma exceção neste recorte.</td>
               </tr>
             ) : (
               linhas.map((c) => (
                 <tr key={c.id} data-tom={c.status === "falha" ? "erro" : "aviso"}>
                   <td>
-                    <Link href={`/?data=${dia}&customer=${c.id}#detalhes`}>{c.nome}</Link>
+                    <Link href={comPeriodo("/", periodo, { customer: c.id }, "detalhes")}>{c.nome}</Link>
                     <br />
                     <span className="muted">#{c.id}</span>
                   </td>
@@ -348,6 +350,7 @@ const PESO_EDI: Record<EstadoEdi, number> = {
 };
 
 type LinhaPendencia = {
+  dia: string;
   customerId: number;
   empresa: string | null;
   ediRef: string;
@@ -362,6 +365,7 @@ type LinhaPendencia = {
 function linhasDasPendencias(pendencias: PendenciaCliente[]): LinhaPendencia[] {
   const linhas = pendencias.flatMap((p) => [
     ...p.faltando.map((f) => ({
+      dia: f.dia,
       customerId: p.customerId,
       empresa: p.empresa,
       ediRef: f.ediRef,
@@ -373,6 +377,7 @@ function linhasDasPendencias(pendencias: PendenciaCliente[]): LinhaPendencia[] {
       atrasado: Boolean(f.atrasado),
     })),
     ...p.emAberto.map((a) => ({
+      dia: a.dia,
       customerId: p.customerId,
       empresa: p.empresa,
       ediRef: a.ediRef,
@@ -389,6 +394,7 @@ function linhasDasPendencias(pendencias: PendenciaCliente[]): LinhaPendencia[] {
     (a, b) =>
       PESO_EDI[a.estado] - PESO_EDI[b.estado] ||
       Number(b.atrasado) - Number(a.atrasado) ||
+      a.dia.localeCompare(b.dia) ||
       (a.empresa ?? "").localeCompare(b.empresa ?? "", "pt-BR") ||
       a.ediRef.localeCompare(b.ediRef),
   );
@@ -410,14 +416,15 @@ function tomLinha(estado: EstadoEdi, atrasado: boolean): "erro" | "aviso" | unde
 
 export function TabelaPendencias({
   pendencias,
-  dia,
+  periodo,
 }: {
   pendencias: PendenciaCliente[];
-  dia: string;
+  periodo: Periodo;
 }) {
   const linhas = linhasDasPendencias(pendencias);
   const naoChegou = linhas.filter((l) => l.estado === "nao_chegou").length;
   const emAberto = linhas.length - naoChegou;
+  const porDia = !ehDiaUnico(periodo);
 
   return (
     <section className="painel" id="detalhes" aria-label="Pendências">
@@ -437,6 +444,7 @@ export function TabelaPendencias({
         <table className="tabela">
           <thead>
             <tr>
+              {porDia ? <th className="tabela-col-dia">Dia</th> : null}
               <th>Subadquirente</th>
               <th className="tabela-col-edi">EDI esperado</th>
               <th>Status</th>
@@ -447,13 +455,14 @@ export function TabelaPendencias({
           <tbody>
             {linhas.length === 0 ? (
               <tr>
-                <td colSpan={5}>Todo EDI esperado concluiu neste dia.</td>
+                <td colSpan={porDia ? 6 : 5}>Todo EDI esperado concluiu neste recorte.</td>
               </tr>
             ) : (
               linhas.map((l) => (
-                <tr key={`${l.customerId}-${l.ediRef}`} data-tom={tomLinha(l.estado, l.atrasado)}>
+                <tr key={`${l.dia}-${l.customerId}-${l.ediRef}`} data-tom={tomLinha(l.estado, l.atrasado)}>
+                  {porDia ? <td className="tabela-col-dia">{diaBr(l.dia)}</td> : null}
                   <td>
-                    <Link href={`/?data=${dia}&customer=${l.customerId}#detalhes`}>
+                    <Link href={comPeriodo("/", { de: l.dia, ate: l.dia }, { customer: l.customerId }, "detalhes")}>
                       {l.empresa || `Cliente ${l.customerId}`}
                     </Link>
                     <br />
@@ -494,13 +503,16 @@ const ROTULO_ATRASO: Record<TipoAtraso, string> = {
   fila: "Fora da fila",
 };
 
-export function TabelaAtrasos({ atrasos, dia }: { atrasos: AtrasoEdi[]; dia: string }) {
+export function TabelaAtrasos({ atrasos, periodo }: { atrasos: AtrasoEdi[]; periodo: Periodo }) {
+  const porDia = !ehDiaUnico(periodo);
+  const escopo = porDia ? "neste período" : "neste horário";
+
   return (
-    <section className="painel" id="atrasos" aria-label="Atrasos deste horário">
+    <section className="painel" id="atrasos" aria-label="Atrasos do recorte">
       <div className="painel-barra">
         <h2 className="painel-titulo">Atrasos</h2>
         <span className="painel-count">
-          {atrasos.length === 0 ? "Nada atrasado neste horário" : `${atrasos.length} para resolver`}
+          {atrasos.length === 0 ? `Nada atrasado ${escopo}` : `${atrasos.length} para resolver`}
         </span>
       </div>
       <p className="painel-nota">
@@ -511,6 +523,7 @@ export function TabelaAtrasos({ atrasos, dia }: { atrasos: AtrasoEdi[]; dia: str
         <table className="tabela">
           <thead>
             <tr>
+              {porDia ? <th className="tabela-col-dia">Dia</th> : null}
               <th>Subadquirente</th>
               <th>Tipo</th>
               <th className="tabela-col-edi">EDI / arquivo</th>
@@ -520,16 +533,17 @@ export function TabelaAtrasos({ atrasos, dia }: { atrasos: AtrasoEdi[]; dia: str
           <tbody>
             {atrasos.length === 0 ? (
               <tr>
-                <td colSpan={4}>Nenhum atraso neste horário.</td>
+                <td colSpan={porDia ? 5 : 4}>Nenhum atraso {escopo}.</td>
               </tr>
             ) : (
               atrasos.map((a) => (
                 <tr
-                  key={`${a.tipo}-${a.customerId}-${a.ediRef}-${a.arquivoId ?? "ref"}`}
+                  key={`${a.tipo}-${a.dia}-${a.customerId}-${a.ediRef}-${a.arquivoId ?? "ref"}`}
                   data-tom={a.tipo === "travado" ? "erro" : "aviso"}
                 >
+                  {porDia ? <td className="tabela-col-dia">{diaBr(a.dia)}</td> : null}
                   <td>
-                    <Link href={`/?data=${dia}&customer=${a.customerId}#atrasos`}>
+                    <Link href={comPeriodo("/", { de: a.dia, ate: a.dia }, { customer: a.customerId }, "atrasos")}>
                       {a.empresa || `Cliente ${a.customerId}`}
                     </Link>
                     <br />

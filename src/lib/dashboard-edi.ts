@@ -3,9 +3,9 @@ import { cache } from "react";
 import { listarArquivosAbertos, listarHorariosEdi, montarAtrasosEdi } from "@/lib/atrasos-edi";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
 import { memoTtl } from "@/lib/memo";
+import { diasDoPeriodo, ehDiaUnico, janelaCivil, somarDias, type Periodo } from "@/lib/periodo";
 import { rotuloSituacao, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
-import { somarDias } from "@/lib/edi";
-import { verificarEdiDoDia } from "@/lib/verificar-edi";
+import { verificarEdiDoPeriodo } from "@/lib/verificar-edi";
 
 export type StatusCard = "operacional" | "atencao" | "falha";
 
@@ -115,9 +115,8 @@ function ordem(a: CardSubadquirente, b: CardSubadquirente): number {
   return peso[a.status] - peso[b.status] || a.nome.localeCompare(b.nome);
 }
 
-async function statsArquivos(dia: string, customerId?: number): Promise<Map<number, StatArquivo>> {
-  const inicio = `${dia} 00:00:00`;
-  const fim = `${dia} 23:59:59`;
+async function statsArquivos(periodo: Periodo, customerId?: number): Promise<Map<number, StatArquivo>> {
+  const { inicio, fim } = janelaCivil(periodo);
   const filtro = customerId ? "AND a.customers_id = ?" : "";
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
 
@@ -227,9 +226,12 @@ type PontoStat = {
   erros: number;
 };
 
-async function statsSerie(dia: string, customerId?: number): Promise<PontoStat[]> {
-  const inicio = `${somarDias(dia, -6)} 00:00:00`;
-  const fim = `${dia} 23:59:59`;
+async function statsSerie(periodo: Periodo, customerId?: number): Promise<PontoStat[]> {
+  // A serie sempre mostra ao menos uma semana: com um dia so, o grafico
+  // continua sendo a comparacao com os seis anteriores.
+  const comeco = somarDias(periodo.ate, -6);
+  const inicio = `${comeco < periodo.de ? comeco : periodo.de} 00:00:00`;
+  const fim = `${periodo.ate} 23:59:59`;
   const filtro = customerId ? "AND a.customers_id = ?" : "";
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
 
@@ -293,7 +295,7 @@ async function statsSerie(dia: string, customerId?: number): Promise<PontoStat[]
   }
 }
 
-function serieDosCards(dia: string, pontos: PontoStat[], ids: number[]): PontoSerieEdi[] {
+function serieDosCards(periodo: Periodo, pontos: PontoStat[], ids: number[]): PontoSerieEdi[] {
   const set = new Set(ids);
   const porDia = new Map<string, { concluidos: number; erros: number }>();
   for (const p of pontos) {
@@ -303,23 +305,25 @@ function serieDosCards(dia: string, pontos: PontoStat[], ids: number[]): PontoSe
     acc.erros += p.erros;
     porDia.set(p.dia, acc);
   }
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = somarDias(dia, i - 6);
-    return { dia: d, ...(porDia.get(d) ?? { concluidos: 0, erros: 0 }) };
-  });
+
+  const dias = ehDiaUnico(periodo)
+    ? Array.from({ length: 7 }, (_, i) => somarDias(periodo.ate, i - 6))
+    : diasDoPeriodo(periodo);
+
+  return dias.map((d) => ({ dia: d, ...(porDia.get(d) ?? { concluidos: 0, erros: 0 }) }));
 }
 
-async function montarDashboardEdiInterno(dia: string, customerId?: number) {
+async function montarDashboardEdiInterno(periodo: Periodo, customerId?: number) {
   await connection();
   const [verificacao, stats, pontosSerie, horarios, abertos] = await Promise.all([
-    verificarEdiDoDia(dia, customerId),
-    statsArquivos(dia, customerId),
-    statsSerie(dia, customerId),
+    verificarEdiDoPeriodo(periodo, customerId),
+    statsArquivos(periodo, customerId),
+    statsSerie(periodo, customerId),
     listarHorariosEdi(customerId),
-    listarArquivosAbertos(dia, customerId),
+    listarArquivosAbertos(periodo, customerId),
   ]);
 
-  const atrasos = montarAtrasosEdi(dia, verificacao.pendencias, horarios, abertos);
+  const atrasos = montarAtrasosEdi(verificacao.pendencias, horarios, abertos);
   const nomesEmpresa = new Map(verificacao.clientes.map((c) => [c.customerId, c.empresa]));
   for (const item of atrasos.itens) {
     if (!item.empresa) item.empresa = nomesEmpresa.get(item.customerId) ?? null;
@@ -379,8 +383,9 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
   const travados = atrasos.travados;
   const den = concluidos + arquivosComErro + soma("processando");
   const ids = cards.map((c) => c.id);
-  const serie7d = serieDosCards(dia, pontosSerie, ids);
-  const ontem = serie7d[serie7d.length - 2] ?? { concluidos: 0, erros: 0 };
+  const serie = serieDosCards(periodo, pontosSerie, ids);
+  // Comparar com ontem so diz algo quando o recorte e de um dia.
+  const ontem = ehDiaUnico(periodo) ? (serie[serie.length - 2] ?? { concluidos: 0, erros: 0 }) : null;
 
   const consolidado: ConsolidadoEdi = {
     subadquirentes: cards.length,
@@ -393,8 +398,8 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
     travados,
     taxaSucesso: den === 0 ? 0 : Math.round((concluidos / den) * 100),
     vsOntem: {
-      concluidos: concluidos - ontem.concluidos,
-      erros: arquivosComErro - ontem.erros,
+      concluidos: ontem ? concluidos - ontem.concluidos : 0,
+      erros: ontem ? arquivosComErro - ontem.erros : 0,
     },
     ediEsperados: soma("ediEsperados"),
     ediConcluidos: soma("ediConcluidos"),
@@ -404,16 +409,16 @@ async function montarDashboardEdiInterno(dia: string, customerId?: number) {
     ediNaoChegou: soma("ediNaoChegou"),
   };
 
-  return { verificacao, cards, consolidado, serie7d, atrasos: atrasos.itens };
+  return { verificacao, cards, consolidado, serie, atrasos: atrasos.itens };
 }
 
 const dashMemo = memoTtl(
   60_000,
-  (dia: string, customerId?: number) => `${dia}:${customerId ?? "todos"}`,
+  (periodo: Periodo, customerId?: number) => `${periodo.de}:${periodo.ate}:${customerId ?? "todos"}`,
   montarDashboardEdiInterno,
 );
 
-export const montarDashboardEdi = cache((dia: string, customerId?: number) => dashMemo(dia, customerId));
+export const montarDashboardEdi = cache((periodo: Periodo, customerId?: number) => dashMemo(periodo, customerId));
 
 export function invalidarCacheDashboard() {
   dashMemo.invalidar();

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { n } from "@/lib/format";
+import { ehDiaUnico, rotuloPeriodo, type Periodo } from "@/lib/periodo";
 
 type Resposta = {
   ok?: boolean;
@@ -14,7 +15,12 @@ type Resposta = {
   erro?: string;
 };
 
-async function postReprocessar(body: { dia: string; customerId?: number; ids?: number[] }): Promise<Resposta> {
+async function postReprocessar(body: {
+  de: string;
+  ate: string;
+  customerId?: number;
+  ids?: number[];
+}): Promise<Resposta> {
   const res = await fetch("/api/reprocessar-edi", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -26,11 +32,11 @@ async function postReprocessar(body: { dia: string; customerId?: number; ids?: n
 }
 
 export function ReprocessarEdi({
-  dia,
+  periodo,
   customerId,
   previstos,
 }: {
-  dia: string;
+  periodo: Periodo;
   customerId?: number;
   previstos: number;
 }) {
@@ -40,11 +46,12 @@ export function ReprocessarEdi({
   const [busy, setBusy] = useState(false);
 
   const escopo = customerId ? `do sub #${customerId}` : "de todos os subs";
+  const quando = ehDiaUnico(periodo) ? periodo.de : rotuloPeriodo(periodo);
 
   async function enviar() {
     if (previstos <= 0 || busy) return;
     const okConfirm = window.confirm(
-      `Enviar ${n(previstos)} arquivo${previstos === 1 ? "" : "s"} EDI ${escopo} para PUT /api/v3/arquivos/reprocessar em ${dia}?`,
+      `Enviar ${n(previstos)} arquivo${previstos === 1 ? "" : "s"} EDI ${escopo} para PUT /api/v3/arquivos/reprocessar em ${quando}?`,
     );
     if (!okConfirm) return;
 
@@ -52,7 +59,7 @@ export function ReprocessarEdi({
     setOk(null);
     setErro(null);
     try {
-      const r = await postReprocessar({ dia, customerId });
+      const r = await postReprocessar({ de: periodo.de, ate: periodo.ate, customerId });
       const extra = r.limiteAtingido ? " Limite de 3.000 por vez; rode de novo se sobrar." : "";
       const falhas = r.falhas ? ` ${n(r.falhas)} falharam.` : "";
       const amostra = r.amostras?.length ? ` ${r.amostras[0]}` : "";
@@ -71,7 +78,7 @@ export function ReprocessarEdi({
     <div className="reprocessar">
       <div>
         <p>
-          <strong>{n(previstos)}</strong> arquivo{previstos === 1 ? "" : "s"} EDI com erro {escopo} neste dia.
+          <strong>{n(previstos)}</strong> arquivo{previstos === 1 ? "" : "s"} EDI com erro {escopo} neste recorte.
         </p>
         <p>PUT /api/v3/arquivos/reprocessar {"{ id }"}, igual ao Manager. Se der 401, cole o Bearer daquela request em EDI_API_TOKEN.</p>
         {ok ? <p data-tom="ok">{ok}</p> : null}
@@ -84,7 +91,7 @@ export function ReprocessarEdi({
   );
 }
 
-export function ReprocessarUm({ id, dia }: { id: number; dia: string }) {
+export function ReprocessarUm({ id, periodo }: { id: number; periodo: Periodo }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [feito, setFeito] = useState(false);
@@ -94,7 +101,7 @@ export function ReprocessarUm({ id, dia }: { id: number; dia: string }) {
     if (!window.confirm(`Reenfileirar o arquivo #${id}?`)) return;
     setBusy(true);
     try {
-      await postReprocessar({ dia, ids: [id] });
+      await postReprocessar({ de: periodo.de, ate: periodo.ate, ids: [id] });
       setFeito(true);
       router.refresh();
     } catch (e) {

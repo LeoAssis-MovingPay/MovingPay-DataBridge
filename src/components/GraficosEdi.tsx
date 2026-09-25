@@ -1,28 +1,34 @@
 import Link from "next/link";
 import type { PontoSerieEdi } from "@/lib/dashboard-edi";
 import { diaSemana, n } from "@/lib/format";
+import { comPeriodo, ehDiaUnico, umDia, type Periodo } from "@/lib/periodo";
 
 export function GraficosEdi({
   serie,
-  dia,
+  periodo,
 }: {
   serie: PontoSerieEdi[];
-  dia: string;
+  periodo: Periodo;
 }) {
   const max = Math.max(...serie.map((p) => p.concluidos), 1);
+  const diaUnico = ehDiaUnico(periodo);
+  const titulo = diaUnico ? "Arquivos lidos · 7 dias" : `Arquivos lidos · ${serie.length} dias`;
+  const legenda = diaUnico
+    ? "Comparar o dia com a semana · ponto vermelho = erro"
+    : "Cada barra é um dia do período · ponto vermelho = erro";
 
   return (
-    <section className="serie" aria-label="Arquivos nos últimos 7 dias">
+    <section className="serie" aria-label={titulo}>
       <header>
-        <h2>Arquivos lidos · 7 dias</h2>
-        <p>Comparar o dia com a semana · ponto vermelho = erro</p>
+        <h2>{titulo}</h2>
+        <p>{legenda}</p>
       </header>
       <ol>
         {serie.map((p) => {
           const altura = Math.max(4, Math.round((p.concluidos / max) * 100));
           return (
-            <li key={p.dia} data-hoje={p.dia === dia ? "sim" : "nao"}>
-              <Link href={`/?data=${p.dia}`}>
+            <li key={p.dia} data-hoje={diaUnico && p.dia === periodo.ate ? "sim" : "nao"}>
+              <Link href={comPeriodo("/", umDia(p.dia))}>
                 <span className="serie-col">
                   <b style={{ height: `${altura}%` }} />
                   {p.erros > 0 ? (

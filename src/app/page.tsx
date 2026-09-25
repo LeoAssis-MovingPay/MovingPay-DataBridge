@@ -1,9 +1,8 @@
 import Link from "next/link";
-import { listarArquivosDoDia, type ArquivoApi } from "@/lib/arquivos-api";
+import { listarArquivosDoPeriodo, type ArquivoApi } from "@/lib/arquivos-api";
 import { montarDashboardEdi, relativa } from "@/lib/dashboard-edi";
 import { DbUnavailableError } from "@/lib/db";
-import { diaAnteriorSaoPaulo } from "@/lib/edi";
-import { diaBr } from "@/lib/format";
+import { comPeriodo, lerPeriodo, rotuloPeriodo } from "@/lib/periodo";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
 import { AlertaDia } from "@/components/AlertaDia";
 import { BlocoVendas } from "@/components/BlocoVendas";
@@ -57,21 +56,23 @@ async function seguro<T>(p: Promise<T>, fallback: T): Promise<{ valor: T; erro: 
 
 export default async function Page({ searchParams }: PageProps<"/">) {
   const params = await searchParams;
-  const diaParam = typeof params.data === "string" ? params.data : undefined;
-  const dia = diaParam && /^\d{4}-\d{2}-\d{2}$/.test(diaParam) ? diaParam : diaAnteriorSaoPaulo();
+  const periodo = lerPeriodo(params);
   const customerParam = typeof params.customer === "string" ? params.customer : undefined;
   const customerId = customerParam && /^\d+$/.test(customerParam) ? Number(customerParam) : undefined;
 
   const [subsR, dashR, arqsR, vendasR, pendentesR] = await Promise.all([
     seguro(listarSubadquirentes(), [] as Subadquirente[]),
-    seguro(montarDashboardEdi(dia, customerId), null),
-    seguro(listarArquivosDoDia(dia, customerId), {
+    seguro(montarDashboardEdi(periodo, customerId), null),
+    seguro(listarArquivosDoPeriodo(periodo, customerId), {
       arquivos: [] as ArquivoApi[],
       doBanco: true,
       erroApi: null,
     }),
-    seguro(montarVendas({ dia, customerId }), null),
-    seguro(customerId ? listarNaoConciliadas({ dia, customerId }) : Promise.resolve([] as VendaNaoConciliada[]), [] as VendaNaoConciliada[]),
+    seguro(montarVendas({ periodo, customerId }), null),
+    seguro(
+      customerId ? listarNaoConciliadas({ periodo, customerId }) : Promise.resolve([] as VendaNaoConciliada[]),
+      [] as VendaNaoConciliada[],
+    ),
   ]);
 
   const erro = dashR.erro ?? subsR.erro ?? arqsR.erro;
@@ -89,15 +90,15 @@ export default async function Page({ searchParams }: PageProps<"/">) {
         <div className="topo-titulo">
           <h1>EDI</h1>
           {dashboard ? (
-            <LeituraDia consolidado={dashboard.consolidado} />
+            <LeituraDia consolidado={dashboard.consolidado} periodo={periodo} />
           ) : (
             <p className="sub">
-              {diaBr(dia)}
+              {rotuloPeriodo(periodo)}
               {escolhido ? ` · ${escolhido.nome}` : customerId ? ` · #${customerId}` : ""}
             </p>
           )}
         </div>
-        <FiltrosEdi dia={dia} customerId={customerId} subadquirentes={subadquirentes} />
+        <FiltrosEdi periodo={periodo} customerId={customerId} subadquirentes={subadquirentes} />
       </header>
 
       {erro ? <PainelBanco erro={erro} /> : null}
@@ -106,11 +107,11 @@ export default async function Page({ searchParams }: PageProps<"/">) {
         <>
           {customerId ? null : (
             <AlertaDia
-              titulo="precisam de olho neste dia"
+              titulo="precisam de olho neste recorte"
               itens={dashboard.cards
                 .filter((card) => card.status !== "operacional")
                 .map((card) => ({
-                  href: `/?data=${dia}&customer=${card.id}#atrasos`,
+                  href: comPeriodo("/", periodo, { customer: card.id }, "atrasos"),
                   titulo: card.nome,
                   detalhe: card.motivoFalha || card.status,
                   marca: card.motivoFalha || card.status,
@@ -120,9 +121,9 @@ export default async function Page({ searchParams }: PageProps<"/">) {
           )}
           <Consolidado consolidado={dashboard.consolidado} />
           <ChegadaEdi consolidado={dashboard.consolidado} />
-          <TabelaAtrasos atrasos={dashboard.atrasos} dia={dia} />
-          <GraficosEdi serie={dashboard.serie7d} dia={dia} />
-          {customerId ? null : <TabelaExcecao cards={dashboard.cards} dia={dia} />}
+          <TabelaAtrasos atrasos={dashboard.atrasos} periodo={periodo} />
+          <GraficosEdi serie={dashboard.serie} periodo={periodo} />
+          {customerId ? null : <TabelaExcecao cards={dashboard.cards} periodo={periodo} />}
 
           {customerId ? (
             dashboard.cards.length === 0 ? (
@@ -133,7 +134,7 @@ export default async function Page({ searchParams }: PageProps<"/">) {
                   <CardSub
                     key={card.id}
                     card={card}
-                    dia={dia}
+                    periodo={periodo}
                     atualizacao={relativa(card.ultimaLeitura, agora)}
                   />
                 ))}
@@ -141,17 +142,17 @@ export default async function Page({ searchParams }: PageProps<"/">) {
             )
           ) : (
             <p className="nota">
-              <Link href={`/subadquirentes?data=${dia}`}>Ver subadquirentes</Link>
+              <Link href={comPeriodo("/subadquirentes", periodo)}>Ver subadquirentes</Link>
             </p>
           )}
 
-          <TabelaPendencias pendencias={dashboard.verificacao.pendencias} dia={dia} />
+          <TabelaPendencias pendencias={dashboard.verificacao.pendencias} periodo={periodo} />
         </>
       ) : null}
 
       {vendasR.valor ? (
         <BlocoVendas
-          dia={dia}
+          periodo={periodo}
           customerId={customerId}
           consolidado={vendasR.valor.consolidado}
           linhas={vendasR.valor.linhas}
@@ -165,14 +166,14 @@ export default async function Page({ searchParams }: PageProps<"/">) {
           {arquivosDoBanco ? "clientes.arquivos" : "GET /api/v3/arquivos"}
           {erroApi && arquivosDoBanco ? " · API em 401, usando o banco" : ""}.
         </p>
-        <ReprocessarEdi dia={dia} customerId={customerId} previstos={previstosErro} />
+        <ReprocessarEdi periodo={periodo} customerId={customerId} previstos={previstosErro} />
         {erroApi && !arquivosDoBanco ? (
           <section className="alerta">
             <h2>Sem retorno de arquivos</h2>
             <pre>{erroApi.message}</pre>
           </section>
         ) : (
-          <TabelaArquivos arquivos={arquivos} dia={dia} />
+          <TabelaArquivos arquivos={arquivos} periodo={periodo} />
         )}
       </section>
     </main>

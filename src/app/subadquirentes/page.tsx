@@ -5,7 +5,7 @@ import { FiltrosEdi } from "@/components/FiltrosEdi";
 import { ListaSubadquirentes } from "@/components/ListaSubadquirentes";
 import { montarDashboardEdi } from "@/lib/dashboard-edi";
 import { DbUnavailableError } from "@/lib/db";
-import { diaAnteriorSaoPaulo } from "@/lib/edi";
+import { comPeriodo, lerPeriodo } from "@/lib/periodo";
 
 export const metadata = {
   title: "Subadquirentes — MovingPay DataBridge",
@@ -13,14 +13,13 @@ export const metadata = {
 
 export default async function SubadquirentesPage({ searchParams }: PageProps<"/subadquirentes">) {
   const params = await searchParams;
-  const diaParam = typeof params.data === "string" ? params.data : undefined;
-  const dia = diaParam && /^\d{4}-\d{2}-\d{2}$/.test(diaParam) ? diaParam : diaAnteriorSaoPaulo();
+  const periodo = lerPeriodo(params);
 
   let erro: DbUnavailableError | null = null;
   let dashboard: Awaited<ReturnType<typeof montarDashboardEdi>> | null = null;
 
   try {
-    dashboard = await montarDashboardEdi(dia);
+    dashboard = await montarDashboardEdi(periodo);
   } catch (e) {
     if (e instanceof DbUnavailableError) erro = e;
     else throw e;
@@ -33,9 +32,9 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
       <header className="topo">
         <div className="topo-titulo">
           <h1>Subadquirentes</h1>
-          {dashboard ? <LeituraDia consolidado={dashboard.consolidado} /> : null}
+          {dashboard ? <LeituraDia consolidado={dashboard.consolidado} periodo={periodo} /> : null}
         </div>
-        <FiltrosEdi dia={dia} destino="/subadquirentes" />
+        <FiltrosEdi periodo={periodo} destino="/subadquirentes" />
       </header>
 
       {erro ? (
@@ -52,7 +51,7 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
             itens={dashboard.cards
               .filter((card) => card.status !== "operacional")
               .map((card) => ({
-                href: `/?data=${dia}&customer=${card.id}#atrasos`,
+                href: comPeriodo("/", periodo, { customer: card.id }, "atrasos"),
                 titulo: card.nome,
                 detalhe: card.motivoFalha || card.status,
                 marca: card.motivoFalha || card.status,
@@ -61,13 +60,13 @@ export default async function SubadquirentesPage({ searchParams }: PageProps<"/s
           />
           <Consolidado consolidado={dashboard.consolidado} compacto />
           <ChegadaEdi consolidado={dashboard.consolidado} />
-          <TabelaAtrasos atrasos={dashboard.atrasos} dia={dia} />
-          <GraficosEdi serie={dashboard.serie7d} dia={dia} />
-          <TabelaExcecao cards={dashboard.cards} dia={dia} />
+          <TabelaAtrasos atrasos={dashboard.atrasos} periodo={periodo} />
+          <GraficosEdi serie={dashboard.serie} periodo={periodo} />
+          <TabelaExcecao cards={dashboard.cards} periodo={periodo} />
           {dashboard.cards.length === 0 ? (
-            <p className="nota">Nenhum vínculo SFTP ativo neste dia.</p>
+            <p className="nota">Nenhum vínculo SFTP ativo neste recorte.</p>
           ) : (
-            <ListaSubadquirentes cards={dashboard.cards} dia={dia} />
+            <ListaSubadquirentes cards={dashboard.cards} periodo={periodo} />
           )}
         </>
       ) : null}

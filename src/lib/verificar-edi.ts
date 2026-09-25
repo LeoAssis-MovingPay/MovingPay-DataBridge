@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { cache } from "react";
 import { query, queryAuth } from "@/lib/db";
-import { somarDias } from "@/lib/edi";
+import { diasDoPeriodo, janelaEdi, somarDias, sqlDiaRef, type Periodo } from "@/lib/periodo";
 import { classificarArquivo } from "@/lib/situacao-edi";
 
 /**
@@ -11,6 +11,9 @@ import { classificarArquivo } from "@/lib/situacao-edi";
  * Chegar nao e concluir: cada esperado recebe o estado do que chegou
  * (concluido, na fila, pendente ou erro), e `nao_chegou` fica reservado
  * para quem nao tem nenhum arquivo util na janela.
+ *
+ * Um periodo e a soma dos dias: cada dia tem seu proprio esperado e sua
+ * propria janela, porque e assim que o gateway coleta.
  */
 const EDI_REF_OVERRIDE: Record<number, string[]> = {
   18: ["EDI_PAGBANK_FINANCEIRO", "EDI_PAGBANK_LIBERACAO", "EDI_PAGBANK_SALDOS", "EDI_PAGBANK_TRANSACIONAL"],
@@ -26,6 +29,7 @@ export type EstadoEdi = "concluido" | "na_fila" | "pendente" | "erro" | "nao_che
 export type EstadoEmAberto = Exclude<EstadoEdi, "nao_chegou" | "concluido">;
 
 export type EdiFaltando = {
+  dia: string;
   ediRef: string;
   ultimoRecebido: string | null;
   /** Arquivos `file_empty` na janela: chegou sem conteudo, nao conta como chegada. */
@@ -35,6 +39,7 @@ export type EdiFaltando = {
 };
 
 export type EdiEmAberto = {
+  dia: string;
   ediRef: string;
   estado: EstadoEmAberto;
   arquivos: number;
@@ -45,7 +50,7 @@ export type EdiEmAberto = {
 export type PendenciaCliente = {
   customerId: number;
   empresa: string | null;
-  /** Esperados sem nenhum arquivo util na janela. */
+  /** Esperados sem nenhum arquivo util na janela do dia. */
   faltando: EdiFaltando[];
   /** Esperados que chegaram e nao concluiram. */
   emAberto: EdiEmAberto[];
@@ -77,8 +82,8 @@ export type ResumoCliente = {
 };
 
 export type VerificacaoEdi = {
-  dataRef: string;
-  isFds: boolean;
+  periodo: Periodo;
+  dias: string[];
   totalCustomers: number;
   totalSemPendencia: number;
   totalComPendencia: number;
@@ -101,6 +106,13 @@ export type ChegadaEdi = {
   /** Arquivos uteis, ou seja sem contar `file_empty`. */
   total: number;
 };
+
+/** Chegadas na chave `dia|cliente|ediRef`. */
+type Chegadas = Map<string, ChegadaEdi>;
+
+function chave(dia: string, customerId: number, ediRef: string): string {
+  return `${dia}|${customerId}|${ediRef}`;
+}
 
 function chegadaVazia(): ChegadaEdi {
   return { concluidos: 0, naFila: 0, pendentes: 0, erros: 0, vazios: 0, total: 0 };
@@ -150,11 +162,11 @@ function dispensadoNoFds(ediRef: string, estado: EstadoEdi, isFds: boolean): boo
 }
 
 export function identificarPendencias(
+  dias: string[],
   customerIds: number[],
   edisPorCustomer: Map<number, string[]>,
-  chegadas: Map<string, ChegadaEdi>,
+  chegadas: Chegadas,
   ultimoRecebido: Map<string, string>,
-  isFds: boolean,
 ): PendenciaCliente[] {
   const pendencias: PendenciaCliente[] = [];
 
@@ -165,27 +177,32 @@ export function identificarPendencias(
     const faltando: EdiFaltando[] = [];
     const emAberto: EdiEmAberto[] = [];
 
-    for (const ediRef of edisEsperados) {
-      const chave = `${cid}|${ediRef}`;
-      const chegada = chegadas.get(chave);
-      const estado = estadoDaChegada(chegada);
-      if (estado === "concluido" || dispensadoNoFds(ediRef, estado, isFds)) continue;
+    for (const dia of dias) {
+      const isFds = isFimDeSemana(dia);
 
-      if (estado === "nao_chegou") {
-        faltando.push({
+      for (const ediRef of edisEsperados) {
+        const chegada = chegadas.get(chave(dia, cid, ediRef));
+        const estado = estadoDaChegada(chegada);
+        if (estado === "concluido" || dispensadoNoFds(ediRef, estado, isFds)) continue;
+
+        if (estado === "nao_chegou") {
+          faltando.push({
+            dia,
+            ediRef,
+            ultimoRecebido: ultimoRecebido.get(`${cid}|${ediRef}`) ?? null,
+            vazios: chegada?.vazios ?? 0,
+          });
+          continue;
+        }
+
+        emAberto.push({
+          dia,
           ediRef,
-          ultimoRecebido: ultimoRecebido.get(chave) ?? null,
-          vazios: chegada?.vazios ?? 0,
+          estado,
+          arquivos: chegada?.total ?? 0,
+          ultimoRecebido: ultimoRecebido.get(`${cid}|${ediRef}`) ?? null,
         });
-        continue;
       }
-
-      emAberto.push({
-        ediRef,
-        estado,
-        arquivos: chegada?.total ?? 0,
-        ultimoRecebido: ultimoRecebido.get(chave) ?? null,
-      });
     }
 
     if (faltando.length > 0 || emAberto.length > 0) {
@@ -196,11 +213,7 @@ export function identificarPendencias(
   return pendencias;
 }
 
-function resumirPorEdi(
-  edisPorCustomer: Map<number, string[]>,
-  chegadas: Map<string, ChegadaEdi>,
-  isFds: boolean,
-): ResumoEdi[] {
+function resumirPorEdi(dias: string[], edisPorCustomer: Map<number, string[]>, chegadas: Chegadas): ResumoEdi[] {
   const mapa = new Map<string, ResumoEdi>();
 
   for (const [cid, refs] of edisPorCustomer) {
@@ -216,17 +229,20 @@ function resumirPorEdi(
         faltando: 0,
         puladosFds: 0,
       };
-      atual.esperados += 1;
 
-      const estado = estadoDaChegada(chegadas.get(`${cid}|${ediRef}`));
-      if (estado !== "nao_chegou") atual.recebidos += 1;
+      for (const dia of dias) {
+        atual.esperados += 1;
 
-      if (estado === "concluido") atual.concluidos += 1;
-      else if (estado === "erro") atual.comErro += 1;
-      else if (estado === "na_fila") atual.naFila += 1;
-      else if (estado === "pendente") atual.pendentes += 1;
-      else if (dispensadoNoFds(ediRef, estado, isFds)) atual.puladosFds += 1;
-      else atual.faltando += 1;
+        const estado = estadoDaChegada(chegadas.get(chave(dia, cid, ediRef)));
+        if (estado !== "nao_chegou") atual.recebidos += 1;
+
+        if (estado === "concluido") atual.concluidos += 1;
+        else if (estado === "erro") atual.comErro += 1;
+        else if (estado === "na_fila") atual.naFila += 1;
+        else if (estado === "pendente") atual.pendentes += 1;
+        else if (dispensadoNoFds(ediRef, estado, isFimDeSemana(dia))) atual.puladosFds += 1;
+        else atual.faltando += 1;
+      }
 
       mapa.set(ediRef, atual);
     }
@@ -235,23 +251,22 @@ function resumirPorEdi(
   return [...mapa.values()].sort((a, b) => b.faltando - a.faltando || a.ediRef.localeCompare(b.ediRef));
 }
 
-function chaveRecebido(customersId: number, referencia: string, ediRefs: string[]): string | null {
-  const matched = ediRefs.find((ref) => referencia.startsWith(ref));
-  return matched ? `${customersId}|${matched}` : null;
+function refDaReferencia(referencia: string, ediRefs: string[]): string | null {
+  return ediRefs.find((ref) => referencia.startsWith(ref)) ?? null;
 }
 
 function resumirCliente(
+  dias: string[],
   cid: number,
   refs: string[],
   empresa: string | null,
-  chegadas: Map<string, ChegadaEdi>,
-  isFds: boolean,
+  chegadas: Chegadas,
 ): ResumoCliente {
   const resumo: ResumoCliente = {
     customerId: cid,
     empresa,
     refs,
-    esperados: refs.length,
+    esperados: refs.length * dias.length,
     recebidos: 0,
     concluidos: 0,
     naFila: 0,
@@ -260,121 +275,138 @@ function resumirCliente(
     faltando: 0,
   };
 
-  for (const ref of refs) {
-    const estado = estadoDaChegada(chegadas.get(`${cid}|${ref}`));
-    if (estado !== "nao_chegou") resumo.recebidos += 1;
+  for (const dia of dias) {
+    const isFds = isFimDeSemana(dia);
 
-    if (estado === "concluido") resumo.concluidos += 1;
-    else if (estado === "erro") resumo.comErro += 1;
-    else if (estado === "na_fila") resumo.naFila += 1;
-    else if (estado === "pendente") resumo.pendentes += 1;
-    else if (!dispensadoNoFds(ref, estado, isFds)) resumo.faltando += 1;
+    for (const ref of refs) {
+      const estado = estadoDaChegada(chegadas.get(chave(dia, cid, ref)));
+      if (estado !== "nao_chegou") resumo.recebidos += 1;
+
+      if (estado === "concluido") resumo.concluidos += 1;
+      else if (estado === "erro") resumo.comErro += 1;
+      else if (estado === "na_fila") resumo.naFila += 1;
+      else if (estado === "pendente") resumo.pendentes += 1;
+      else if (!dispensadoNoFds(ref, estado, isFds)) resumo.faltando += 1;
+    }
   }
 
   return resumo;
 }
 
-export const verificarEdiDoDia = cache(async (dataRef: string, customerId?: number): Promise<VerificacaoEdi> => {
-  await connection();
+export const verificarEdiDoPeriodo = cache(
+  async (periodo: Periodo, customerId?: number): Promise<VerificacaoEdi> => {
+    await connection();
 
-  const isFds = isFimDeSemana(dataRef);
+    const dias = diasDoPeriodo(periodo);
 
-  const vinculos = await queryAuth<Vinculo>(
-    customerId
-      ? `SELECT customers_id, codigo_adquirente
+    const vinculos = await queryAuth<Vinculo>(
+      customerId
+        ? `SELECT customers_id, codigo_adquirente
          FROM adquirentes_sftp
          WHERE deleted_at IS NULL
            AND situacao = 1
            AND customers_id = ?
          ORDER BY customers_id ASC`
-      : `SELECT customers_id, codigo_adquirente
+        : `SELECT customers_id, codigo_adquirente
          FROM adquirentes_sftp
          WHERE deleted_at IS NULL
            AND situacao = 1
            AND customers_id != 0
          ORDER BY customers_id ASC`,
-    customerId ? [customerId] : [],
-  );
+      customerId ? [customerId] : [],
+    );
 
-  if (vinculos.length === 0) {
-    return {
-      dataRef,
-      isFds,
-      totalCustomers: 0,
-      totalSemPendencia: 0,
-      totalComPendencia: 0,
-      pendencias: [],
-      porEdi: [],
-      clientes: [],
-    };
-  }
+    if (vinculos.length === 0) {
+      return {
+        periodo,
+        dias,
+        totalCustomers: 0,
+        totalSemPendencia: 0,
+        totalComPendencia: 0,
+        pendencias: [],
+        porEdi: [],
+        clientes: [],
+      };
+    }
 
-  const customerIds = [...new Set(vinculos.map((r) => Number(r.customers_id)))];
-  const codigosUnicos = [...new Set(vinculos.map((r) => Number(r.codigo_adquirente)))];
+    const customerIds = [...new Set(vinculos.map((r) => Number(r.customers_id)))];
+    const codigosUnicos = [...new Set(vinculos.map((r) => Number(r.codigo_adquirente)))];
 
-  const [nomesRows, empresas] = await Promise.all([
-    query<{ code: number; name: string }>(`SELECT code, name FROM acquirer_list WHERE code IN (?)`, [codigosUnicos]),
-    queryAuth<{ id: number; razao_social: string | null }>(
-      `SELECT id, razao_social FROM empresas WHERE id IN (?)`,
-      [customerIds],
-    ),
-  ]);
-  const nomes = new Map(nomesRows.map((r) => [Number(r.code), String(r.name ?? "")]));
-  const nomesEmpresa = new Map(empresas.map((e) => [Number(e.id), e.razao_social ?? null]));
+    const [nomesRows, empresas] = await Promise.all([
+      query<{ code: number; name: string }>(`SELECT code, name FROM acquirer_list WHERE code IN (?)`, [codigosUnicos]),
+      queryAuth<{ id: number; razao_social: string | null }>(
+        `SELECT id, razao_social FROM empresas WHERE id IN (?)`,
+        [customerIds],
+      ),
+    ]);
+    const nomes = new Map(nomesRows.map((r) => [Number(r.code), String(r.name ?? "")]));
+    const nomesEmpresa = new Map(empresas.map((e) => [Number(e.id), e.razao_social ?? null]));
 
-  const edisPorCustomer = montarEdisEsperados(
-    vinculos.map((v) => ({
-      customers_id: Number(v.customers_id),
-      codigo_adquirente: Number(v.codigo_adquirente),
-    })),
-    nomes,
-  );
-  const ediRefs = [...new Set(vinculos.flatMap((r) => resolverEdiRefs(Number(r.codigo_adquirente), nomes)))];
+    const edisPorCustomer = montarEdisEsperados(
+      vinculos.map((v) => ({
+        customers_id: Number(v.customers_id),
+        codigo_adquirente: Number(v.codigo_adquirente),
+      })),
+      nomes,
+    );
+    const ediRefs = [...new Set(vinculos.flatMap((r) => resolverEdiRefs(Number(r.codigo_adquirente), nomes)))];
 
-  const chegadas = new Map<string, ChegadaEdi>();
-  const ultimoRecebido = new Map<string, string>();
+    const chegadas: Chegadas = new Map();
+    const ultimoRecebido = new Map<string, string>();
 
-  if (ediRefs.length > 0) {
-    const likes = ediRefs.map(() => "referencia LIKE ?").join(" OR ");
-    const likeParams = ediRefs.map((ref) => `${ref}%`);
-    const proximo = somarDias(dataRef, 1);
+    if (ediRefs.length > 0) {
+      const likes = ediRefs.map(() => "referencia LIKE ?").join(" OR ");
+      const likeParams = ediRefs.map((ref) => `${ref}%`);
+      const { inicio, fim } = janelaEdi(periodo);
 
-    const noDia = await queryAuth<{
-      customers_id: number;
-      referencia: string;
-      processado: number | null;
-      situacao: string | null;
-    }>(
-      `SELECT customers_id, referencia, processado, situacao
+      // Agrupado por dia e estado cru: um mes de EDI de 30 subs sao milhares de
+      // linhas, e a classificacao continua no JS para nao duplicar regra.
+      const noPeriodo = await queryAuth<{
+        customers_id: number;
+        referencia: string;
+        processado: number | null;
+        situacao: string | null;
+        dia_ref: string;
+        qtd: number;
+      }>(
+        `SELECT customers_id, referencia, processado, situacao,
+              ${sqlDiaRef()} AS dia_ref, COUNT(*) AS qtd
        FROM arquivos
        WHERE customers_id IN (?)
          AND (${likes})
          AND created_at >= ?
          AND created_at <= ?
-         AND deleted_at IS NULL`,
-      [customerIds, ...likeParams, `${dataRef} 03:00:00`, `${proximo} 02:59:59`],
-    );
+         AND deleted_at IS NULL
+       GROUP BY customers_id, referencia, processado, situacao, dia_ref`,
+        [customerIds, ...likeParams, inicio, fim],
+      );
 
-    for (const row of noDia) {
-      const chave = chaveRecebido(Number(row.customers_id), String(row.referencia ?? ""), ediRefs);
-      if (!chave) continue;
-      const chegada = chegadas.get(chave) ?? chegadaVazia();
-      const estado = classificarArquivo(row.processado, row.situacao);
-      if (estado === "vazio") {
-        chegada.vazios += 1;
-      } else {
-        chegada.total += 1;
-        if (estado === "concluido") chegada.concluidos += 1;
-        else if (estado === "na_fila") chegada.naFila += 1;
-        else if (estado === "pendente") chegada.pendentes += 1;
-        else chegada.erros += 1;
+      for (const row of noPeriodo) {
+        const ref = refDaReferencia(String(row.referencia ?? ""), ediRefs);
+        if (!ref) continue;
+        const dia = String(row.dia_ref ?? "").slice(0, 10);
+        if (!dia) continue;
+
+        const alvo = chave(dia, Number(row.customers_id), ref);
+        const chegada = chegadas.get(alvo) ?? chegadaVazia();
+        const estado = classificarArquivo(row.processado, row.situacao);
+        const qtd = Number(row.qtd) || 0;
+
+        if (estado === "vazio") {
+          chegada.vazios += qtd;
+        } else {
+          chegada.total += qtd;
+          if (estado === "concluido") chegada.concluidos += qtd;
+          else if (estado === "na_fila") chegada.naFila += qtd;
+          else if (estado === "pendente") chegada.pendentes += qtd;
+          else chegada.erros += qtd;
+        }
+        chegadas.set(alvo, chegada);
       }
-      chegadas.set(chave, chegada);
-    }
 
-    const limiteInferior = `${somarDias(dataRef, -89)} 03:00:00`;
-    const ultimos = await queryAuth<{ customers_id: number; referencia: string; ultimo_recebido: string }>(
-      `SELECT customers_id, referencia, MAX(created_at) AS ultimo_recebido
+      const limiteInferior = `${somarDias(periodo.de, -89)} 03:00:00`;
+      const ultimos = await queryAuth<{ customers_id: number; referencia: string; ultimo_recebido: string }>(
+        `SELECT customers_id, referencia, MAX(created_at) AS ultimo_recebido
        FROM arquivos
        WHERE customers_id IN (?)
          AND (${likes})
@@ -382,40 +414,42 @@ export const verificarEdiDoDia = cache(async (dataRef: string, customerId?: numb
          AND deleted_at IS NULL
          AND LOWER(IFNULL(situacao, '')) <> 'file_empty'
        GROUP BY customers_id, referencia`,
-      [customerIds, ...likeParams, limiteInferior],
-    );
+        [customerIds, ...likeParams, limiteInferior],
+      );
 
-    for (const row of ultimos) {
-      const chave = chaveRecebido(Number(row.customers_id), String(row.referencia ?? ""), ediRefs);
-      if (!chave) continue;
-      const data = String(row.ultimo_recebido ?? "");
-      if (!ultimoRecebido.has(chave) || data > (ultimoRecebido.get(chave) ?? "")) {
-        ultimoRecebido.set(chave, data);
+      for (const row of ultimos) {
+        const ref = refDaReferencia(String(row.referencia ?? ""), ediRefs);
+        if (!ref) continue;
+        const alvo = `${Number(row.customers_id)}|${ref}`;
+        const data = String(row.ultimo_recebido ?? "");
+        if (!ultimoRecebido.has(alvo) || data > (ultimoRecebido.get(alvo) ?? "")) {
+          ultimoRecebido.set(alvo, data);
+        }
       }
     }
-  }
 
-  const pendencias = identificarPendencias(customerIds, edisPorCustomer, chegadas, ultimoRecebido, isFds);
-  for (const pendencia of pendencias) {
-    pendencia.empresa = nomesEmpresa.get(pendencia.customerId) ?? null;
-  }
+    const pendencias = identificarPendencias(dias, customerIds, edisPorCustomer, chegadas, ultimoRecebido);
+    for (const pendencia of pendencias) {
+      pendencia.empresa = nomesEmpresa.get(pendencia.customerId) ?? null;
+    }
 
-  const clientes: ResumoCliente[] = customerIds
-    .filter((cid) => edisPorCustomer.has(cid))
-    .map((cid) =>
-      resumirCliente(cid, edisPorCustomer.get(cid) ?? [], nomesEmpresa.get(cid) ?? null, chegadas, isFds),
-    );
+    const clientes: ResumoCliente[] = customerIds
+      .filter((cid) => edisPorCustomer.has(cid))
+      .map((cid) =>
+        resumirCliente(dias, cid, edisPorCustomer.get(cid) ?? [], nomesEmpresa.get(cid) ?? null, chegadas),
+      );
 
-  const totalCustomers = clientes.length;
+    const totalCustomers = clientes.length;
 
-  return {
-    dataRef,
-    isFds,
-    totalCustomers,
-    totalSemPendencia: totalCustomers - pendencias.length,
-    totalComPendencia: pendencias.length,
-    pendencias,
-    porEdi: resumirPorEdi(edisPorCustomer, chegadas, isFds),
-    clientes,
-  };
-});
+    return {
+      periodo,
+      dias,
+      totalCustomers,
+      totalSemPendencia: totalCustomers - pendencias.length,
+      totalComPendencia: pendencias.length,
+      pendencias,
+      porEdi: resumirPorEdi(dias, edisPorCustomer, chegadas),
+      clientes,
+    };
+  },
+);

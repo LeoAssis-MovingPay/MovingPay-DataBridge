@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { BackofficeHttpError, putBackofficeJson } from "@/lib/backoffice-http";
 import { invalidarCacheDashboard } from "@/lib/dashboard-edi";
 import { queryAuth } from "@/lib/db";
+import { janelaCivil, type Periodo } from "@/lib/periodo";
 
 /**
  * Oficial: PUT /api/v3/arquivos/reprocessar { id }
@@ -23,9 +24,7 @@ const FILTRO_ERRO = `(
   )
 )`;
 
-function janela(dia: string) {
-  return { inicio: `${dia} 00:00:00`, fim: `${dia} 23:59:59` };
-}
+const janela = janelaCivil;
 
 export type ResultadoReprocesso = {
   enviados: number;
@@ -45,9 +44,9 @@ type RespostaReprocessar = {
   message?: string;
 };
 
-export async function contarCandidatosReprocesso(dia: string, customerId?: number): Promise<number> {
+export async function contarCandidatosReprocesso(periodo: Periodo, customerId?: number): Promise<number> {
   await connection();
-  const { inicio, fim } = janela(dia);
+  const { inicio, fim } = janela(periodo);
   const filtro = customerId ? "AND a.customers_id = ?" : "";
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
   const rows = await queryAuth<{ total: number }>(
@@ -64,12 +63,12 @@ export async function contarCandidatosReprocesso(dia: string, customerId?: numbe
   return Number(rows[0]?.total ?? 0);
 }
 
-async function candidatosDoDia(
-  dia: string,
+async function candidatosDoPeriodo(
+  periodo: Periodo,
   customerId: number | undefined,
   extraIds?: number[],
 ): Promise<Candidato[]> {
-  const { inicio, fim } = janela(dia);
+  const { inicio, fim } = janela(periodo);
   const partes = [
     "a.deleted_at IS NULL",
     "LEFT(a.referencia, 4) = 'EDI_'",
@@ -126,14 +125,14 @@ async function emParalelo<T>(itens: T[], n: number, fn: (item: T) => Promise<voi
 }
 
 export async function reprocessarEdisEmMassa(opts: {
-  dia: string;
+  periodo: Periodo;
   customerId?: number;
   ids?: number[];
 }): Promise<ResultadoReprocesso> {
   await connection();
 
   const pedidos = (opts.ids ?? []).filter((id) => Number.isInteger(id) && id > 0);
-  const lista = await candidatosDoDia(opts.dia, opts.customerId, pedidos.length ? pedidos : undefined);
+  const lista = await candidatosDoPeriodo(opts.periodo, opts.customerId, pedidos.length ? pedidos : undefined);
   const limiteAtingido = lista.length > LIMITE;
   const lote = lista.slice(0, LIMITE);
 

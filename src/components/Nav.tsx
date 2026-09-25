@@ -6,6 +6,7 @@ import { Suspense, type ReactNode } from "react";
 import { IcoNav, type IcoNavId } from "@/components/IcoNav";
 import { NavbarBusca } from "@/components/NavbarBusca";
 import { TemaToggle } from "@/components/TemaToggle";
+import { recorteDaUrl } from "@/lib/periodo";
 
 const LINKS: { href: string; label: string; ico: IcoNavId }[] = [
   { href: "/", label: "Dashboard", ico: "dashboard" },
@@ -17,8 +18,7 @@ const LINKS: { href: string; label: string; ico: IcoNavId }[] = [
 function NavLinks() {
   const pathname = usePathname();
   const search = useSearchParams();
-  const data = search.get("data");
-  const qs = data && /^\d{4}-\d{2}-\d{2}$/.test(data) ? `?data=${data}` : "";
+  const qs = recorteDaUrl(search);
 
   return (
     <nav className="navbar-nav" aria-label="Principal">

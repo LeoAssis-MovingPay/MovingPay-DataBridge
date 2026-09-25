@@ -3,6 +3,7 @@ import { cache } from "react";
 import { claimsParaDiagnostico, getBackofficeSessao } from "@/lib/backoffice-token";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
 import { fetchComMtls, mtlsPronto } from "@/lib/mtls-fetch";
+import { janelaCivil, type Periodo } from "@/lib/periodo";
 import { ehArquivoVazio, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
 
 export class ArquivosApiError extends Error {
@@ -82,7 +83,7 @@ function mapear(row: Record<string, unknown>): ArquivoApi {
   };
 }
 
-async function pagina(dia: string, page: number): Promise<{ linhas: ArquivoApi[]; lastPage: number }> {
+async function pagina(periodo: Periodo, page: number): Promise<{ linhas: ArquivoApi[]; lastPage: number }> {
   let sessao: Awaited<ReturnType<typeof getBackofficeSessao>>;
   try {
     sessao = await getBackofficeSessao();
@@ -92,9 +93,10 @@ async function pagina(dia: string, page: number): Promise<{ linhas: ArquivoApi[]
   }
   const customer = customerId(sessao.claims.customerId);
 
+  const { inicio, fim } = janelaCivil(periodo);
   const query = new URLSearchParams({
-    start_date: `${dia} 00:00:00`,
-    finish_date: `${dia} 23:59:59`,
+    start_date: inicio,
+    finish_date: fim,
     limit: process.env.EDI_API_LIMIT ?? "50",
     visualizarArquivos: "1",
     page: String(page),
@@ -155,7 +157,7 @@ async function pagina(dia: string, page: number): Promise<{ linhas: ArquivoApi[]
   };
 }
 
-export const listarArquivosApi = cache(async (dia: string, customerId?: number): Promise<ArquivoApi[]> => {
+export const listarArquivosApi = cache(async (periodo: Periodo, customerId?: number): Promise<ArquivoApi[]> => {
   await connection();
 
   const todos: ArquivoApi[] = [];
@@ -163,7 +165,7 @@ export const listarArquivosApi = cache(async (dia: string, customerId?: number):
   let lastPage = 1;
 
   do {
-    const lote = await pagina(dia, page);
+    const lote = await pagina(periodo, page);
     todos.push(...lote.linhas);
     lastPage = lote.lastPage;
     page += 1;
@@ -185,11 +187,10 @@ function codigoMysql(erro: unknown): string {
   return "";
 }
 
-export const listarArquivosBanco = cache(async (dia: string, customerId?: number): Promise<ArquivoApi[]> => {
+export const listarArquivosBanco = cache(async (periodo: Periodo, customerId?: number): Promise<ArquivoApi[]> => {
   await connection();
 
-  const inicio = `${dia} 00:00:00`;
-  const fim = `${dia} 23:59:59`;
+  const { inicio, fim } = janelaCivil(periodo);
   const limite = Number(process.env.EDI_API_LIMIT ?? 200);
   const top = Number.isFinite(limite) && limite > 0 ? limite : 200;
   const filtro = customerId ? "AND a.customers_id = ?" : "";
@@ -233,19 +234,19 @@ export const listarArquivosBanco = cache(async (dia: string, customerId?: number
 
 let api401Ate = 0;
 
-export async function listarArquivosDoDia(
-  dia: string,
+export async function listarArquivosDoPeriodo(
+  periodo: Periodo,
   customerId?: number,
 ): Promise<{ arquivos: ArquivoApi[]; doBanco: boolean; erroApi: ArquivosApiError | null }> {
   if (Date.now() < api401Ate) {
-    return { arquivos: await listarArquivosBanco(dia, customerId), doBanco: true, erroApi: null };
+    return { arquivos: await listarArquivosBanco(periodo, customerId), doBanco: true, erroApi: null };
   }
 
   try {
-    return { arquivos: await listarArquivosApi(dia, customerId), doBanco: false, erroApi: null };
+    return { arquivos: await listarArquivosApi(periodo, customerId), doBanco: false, erroApi: null };
   } catch (erro) {
     if (!(erro instanceof ArquivosApiError)) throw erro;
     if (erro.status === 401) api401Ate = Date.now() + 10 * 60_000;
-    return { arquivos: await listarArquivosBanco(dia, customerId), doBanco: true, erroApi: erro };
+    return { arquivos: await listarArquivosBanco(periodo, customerId), doBanco: true, erroApi: erro };
   }
 }

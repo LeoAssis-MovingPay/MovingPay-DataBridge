@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { CardSubadquirente, StatusCard } from "@/lib/dashboard-edi";
 import { n } from "@/lib/format";
+import { comPeriodo, type Periodo } from "@/lib/periodo";
 
 const STATUS: { id: StatusCard | "todas" | "olho"; label: string }[] = [
   { id: "olho", label: "Olho" },
@@ -21,10 +22,10 @@ const ROTULO: Record<StatusCard, string> = {
 
 export function ListaSubadquirentes({
   cards,
-  dia,
+  periodo,
 }: {
   cards: CardSubadquirente[];
-  dia: string;
+  periodo: Periodo;
 }) {
   const [busca, setBusca] = useState("");
   const temAcao = cards.some((c) => c.status !== "operacional");
@@ -103,7 +104,7 @@ export function ListaSubadquirentes({
           visiveis.map((card) => (
             <Link
               key={card.id}
-              href={`/?data=${dia}&customer=${card.id}#atrasos`}
+              href={comPeriodo("/", periodo, { customer: card.id }, "atrasos")}
               className="lista-linha lista-subs-row"
               data-status={card.status}
               role="row"

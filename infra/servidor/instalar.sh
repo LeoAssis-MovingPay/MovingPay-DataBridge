@@ -7,7 +7,7 @@
 # Variáveis opcionais (antes do "bash"): DATABRIDGE_DIR, DATABRIDGE_REPO, DATABRIDGE_PORTA, DATABRIDGE_DNS
 set -Eeuo pipefail
 
-REPO="${DATABRIDGE_REPO:-movingpay/MovingPay-DataBridge-novo}"
+REPO="${DATABRIDGE_REPO:-LeoAssis-MovingPay/MovingPay-DataBridge}"
 DIR="${DATABRIDGE_DIR:-/home/administrador/docker/movingpay-databridge}"
 PORTA="${DATABRIDGE_PORTA:-8095}"
 DNS="${DATABRIDGE_DNS:-databridge.movingpay.corp}"

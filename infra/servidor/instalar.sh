@@ -2,15 +2,17 @@
 # Instala o MovingPay DataBridge num servidor Linux com Docker, já com atualização automática pelo GitHub e nginx.
 # Rode como root (ou com sudo). Pode rodar quantas vezes precisar; ele para e explica o que falta.
 #
-#   sudo bash /home/administrador/docker/movingpay-databridge/infra/servidor/instalar.sh
+#   sudo bash /home/administrador/docker/MovingPay-DataBridge/infra/servidor/instalar.sh
 #
 # Variáveis opcionais (antes do "bash"): DATABRIDGE_DIR, DATABRIDGE_REPO, DATABRIDGE_PORTA, DATABRIDGE_DNS
 set -Eeuo pipefail
 
 REPO="${DATABRIDGE_REPO:-LeoAssis-MovingPay/MovingPay-DataBridge}"
-DIR="${DATABRIDGE_DIR:-/home/administrador/docker/movingpay-databridge}"
+DIR="${DATABRIDGE_DIR:-/home/administrador/docker/MovingPay-DataBridge}"
 PORTA="${DATABRIDGE_PORTA:-8095}"
 DNS="${DATABRIDGE_DNS:-databridge.movingpay.corp}"
+IP="${DATABRIDGE_IP:-30.0.10.201}"
+PROXY="${DATABRIDGE_PROXY:-/home/administrador/docker/proxy}"
 UNIDADES=/etc/systemd/system
 
 ok() { echo -e "\e[32m✔\e[0m $*"; }
@@ -69,7 +71,7 @@ chmod +x infra/servidor/*.sh
 passo "3/7 Configuração (.env e certificados)"
 if [[ ! -f .env ]]; then
   sed -e "s/^AUTH_SECRET=.*/AUTH_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')/" \
-      -e "s/^DATABRIDGE_PORTA=.*/DATABRIDGE_PORTA=$PORTA/" \
+      -e "s/^DATABRIDGE_PORTA=.*/DATABRIDGE_PORTA=$PORTA\nDATABRIDGE_IP=$IP/" \
       -e "s#databridge.movingpay.corp#$DNS#g" \
       infra/servidor/env.example >.env
   chmod 600 .env
@@ -100,52 +102,53 @@ ok "build passou"
 C=(docker compose -f docker-compose.yml -f infra/servidor/docker-compose.servidor.yml)
 "${C[@]}" up -d --build --remove-orphans
 for _ in $(seq 1 30); do
-  curl -fsS -o /dev/null "http://127.0.0.1:$PORTA/api/health" && break
+  curl -fsS -o /dev/null "http://$IP:$PORTA/api/health" && break
   sleep 2
 done
-curl -fsS "http://127.0.0.1:$PORTA/api/health" >/dev/null || { "${C[@]}" logs --tail 40 app; erro "Não respondeu na porta $PORTA"; }
-ok "no ar em http://127.0.0.1:$PORTA"
+curl -fsS "http://$IP:$PORTA/api/health" >/dev/null || { "${C[@]}" logs --tail 40 app; erro "Não respondeu na porta $PORTA"; }
+ok "no ar em http://$IP:$PORTA"
 mkdir -p /var/lib/movingpay-databridge && git rev-parse HEAD >/var/lib/movingpay-databridge/no-ar
 
 passo "6/7 Atualização automática (a cada 5 min)"
 for f in infra/servidor/databridge-*.service infra/servidor/databridge-*.timer; do
-  sed "s#/home/administrador/docker/movingpay-databridge#$DIR#g" "$f" >"$UNIDADES/$(basename "$f")"
+  sed "s#/home/administrador/docker/MovingPay-DataBridge#$DIR#g" "$f" >"$UNIDADES/$(basename "$f")"
 done
 cat >/etc/default/movingpay-databridge <<CFG
 DATABRIDGE_DIR=$DIR
-DATABRIDGE_URL_TESTE=http://127.0.0.1:$PORTA/api/health
+DATABRIDGE_URL_TESTE=http://$IP:$PORTA/api/health
 CFG
 systemctl daemon-reload
 systemctl enable --now databridge-atualizar.timer >/dev/null
 ok "timer: $(systemctl list-timers 'databridge-*' --no-legend | wc -l) ativo"
 
-passo "7/7 nginx ($DNS)"
-IP=$(hostname -I | awk '{print $1}')
-SITE=/etc/nginx/sites-available/movingpay-databridge
-if command -v nginx >/dev/null && [[ -d /etc/nginx/sites-available ]]; then
-  if [[ -f $SITE ]]; then
-    ok "nginx: $SITE já existe (mantido)"
+passo "7/7 nginx do proxy ($DNS)"
+CONF="$PROXY/conf.d/databridge.conf"
+if [[ -d "$PROXY/conf.d" ]]; then
+  if [[ -f $CONF ]]; then
+    ok "nginx: $CONF já existe (mantido)"
   else
-    sed -e "s/127.0.0.1:8095/127.0.0.1:$PORTA/" -e "s/databridge.movingpay.corp/$DNS/g" infra/nginx-empresa.conf.example >"$SITE"
-    ln -sf "$SITE" /etc/nginx/sites-enabled/movingpay-databridge
-    if nginx -t 2>/dev/null; then
-      systemctl reload nginx
-      ok "nginx: $DNS -> 127.0.0.1:$PORTA (site criado e recarregado)"
-    else
-      rm -f /etc/nginx/sites-enabled/movingpay-databridge
-      nginx -t || true
-      erro "nginx -t falhou com o site novo; desativei o site. Veja a mensagem acima."
-    fi
+    sed -e "s#http://30.0.10.201:8095#http://$IP:$PORTA#" -e "s/databridge.movingpay.corp/$DNS/g" infra/nginx-empresa.conf.example >"$CONF"
+    ok "nginx: criado $CONF"
   fi
-  curl -fsS -o /dev/null -H "Host: $DNS" http://127.0.0.1/api/health && ok "nginx responde para $DNS"
+  NGINX=$(for n in $(docker ps --format '{{.Names}}'); do
+    docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$n" | grep -q "$PROXY" && echo "$n"
+  done | head -1)
+  if [[ -z $NGINX ]]; then
+    aviso "Não achei o container do nginx que usa $PROXY. Recarregue ele à mão: docker exec <nginx> nginx -s reload"
+  elif docker exec "$NGINX" nginx -t 2>/dev/null; then
+    docker exec "$NGINX" nginx -s reload
+    ok "nginx ($NGINX): $DNS -> $IP:$PORTA (recarregado)"
+  else
+    mv "$CONF" "$CONF.erro"
+    docker exec "$NGINX" nginx -t || true
+    erro "nginx -t falhou com o site novo; renomeei para $CONF.erro. Veja a mensagem acima."
+  fi
 else
-  echo "nginx não está neste servidor. No nginx da empresa, use infra/nginx-empresa.conf.example"
-  echo "trocando 127.0.0.1 por $IP, e mude a porta em infra/servidor/docker-compose.servidor.yml para \"$PORTA:3000\"."
+  aviso "Não achei $PROXY/conf.d. Use infra/nginx-empresa.conf.example no nginx da empresa."
 fi
 echo
-echo "Faltam:"
-echo "  1. DNS: registro A  $DNS -> $IP  (o mesmo IP do saude.movingpay.corp)."
-echo "  2. Keycloak: no client $(valor KEYCLOAK_ID), Valid redirect URIs: $(valor AUTH_URL)/api/auth/callback/keycloak"
+echo "Falta o Keycloak: no client $(valor KEYCLOAK_ID), Valid redirect URIs: $(valor AUTH_URL)/api/auth/callback/keycloak"
+echo "(DNS não precisa: o *.movingpay.corp já aponta para o proxy.)"
 echo
 ok "Pronto! Cada push na main entra no ar sozinho em até 5 minutos (se o build passar)."
 echo "   Acompanhar: journalctl -u databridge-atualizar -f"

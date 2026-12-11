@@ -1,62 +1,17 @@
-# MovingPay DataBridge atrás do nginx (servidor monitoramento-ubuntu, 30.0.10.201).
-# O instalar.sh copia este arquivo para /etc/nginx/sites-available/movingpay-databridge e ativa.
-#
-# O container escuta em 127.0.0.1:8095 no mesmo servidor do nginx. Se o nginx estiver em outra máquina,
-# troque 127.0.0.1 por 30.0.10.201 e libere a 8095 só para o IP desse nginx.
-
-upstream movingpay_databridge {
-  server 127.0.0.1:8095;
-  keepalive 4;
-}
-
+# DataBridge no nginx do proxy (container em /home/administrador/docker/proxy), igual ao saude.conf.
+# O instalar.sh copia este arquivo para /home/administrador/docker/proxy/conf.d/databridge.conf e recarrega o nginx.
+# Certificado: o curinga *.movingpay.corp do movingpay-ssl.inc (não precisa de DNS nem certificado novo).
 server {
-  listen 80;
-  server_name databridge.movingpay.corp;
-
-  access_log /var/log/nginx/databridge.access.log;
-  error_log  /var/log/nginx/databridge.error.log;
-
-  # Os headers do Keycloak (cookies e tokens) são grandes.
-  proxy_buffer_size 16k;
-  proxy_buffers 8 16k;
-
-  location / {
-    proxy_pass http://movingpay_databridge;
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-Host $host;
-    # A página consulta dois bancos via Warpgate; pode demorar.
-    proxy_read_timeout 120s;
-    proxy_connect_timeout 5s;
-  }
+    listen 443 ssl;
+    server_name databridge.movingpay.corp;
+    include /etc/nginx/conf.d/movingpay-ssl.inc;
+    # Os cookies e tokens do Keycloak são grandes.
+    proxy_buffer_size 16k;
+    proxy_buffers 8 16k;
+    location / {
+        proxy_pass http://30.0.10.201:8095;
+        include /etc/nginx/conf.d/proxy-headers.inc;
+        proxy_read_timeout 120s;           # a página consulta dois bancos via Warpgate
+        proxy_connect_timeout 5s;
+    }
 }
-
-# ---- HTTPS (se o saude.movingpay.corp já usa certificado, use o MESMO aqui) ----
-# Troque o bloco acima por estes dois e, no .env do projeto, mude AUTH_URL e NEXTAUTH_URL para https://.
-#
-# server {
-#   listen 443 ssl;
-#   server_name databridge.movingpay.corp;
-#   ssl_certificate     /CAMINHO/DO/CERTIFICADO.crt;   # copie as duas linhas do server do saude
-#   ssl_certificate_key /CAMINHO/DA/CHAVE.key;
-#   access_log /var/log/nginx/databridge.access.log;
-#   error_log  /var/log/nginx/databridge.error.log;
-#   proxy_buffer_size 16k;
-#   proxy_buffers 8 16k;
-#   location / {
-#     proxy_pass http://movingpay_databridge;
-#     proxy_http_version 1.1;
-#     proxy_set_header Connection "";
-#     proxy_set_header Host $host;
-#     proxy_set_header X-Real-IP $remote_addr;
-#     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-#     proxy_set_header X-Forwarded-Proto $scheme;
-#     proxy_set_header X-Forwarded-Host $host;
-#     proxy_read_timeout 120s;
-#   }
-# }
-# server { listen 80; server_name databridge.movingpay.corp; return 301 https://$host$request_uri; }

@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Atualiza o DataBridge quando a main do GitHub muda. Roda pelo timer databridge-atualizar (a cada 5 min).
-#   sudo /home/administrador/docker/movingpay-databridge/infra/servidor/atualizar.sh            # só se tiver commit novo
-#   sudo /home/administrador/docker/movingpay-databridge/infra/servidor/atualizar.sh --forcar   # reconstrói mesmo sem commit novo
+#   sudo /home/administrador/docker/MovingPay-DataBridge/infra/servidor/atualizar.sh            # só se tiver commit novo
+#   sudo /home/administrador/docker/MovingPay-DataBridge/infra/servidor/atualizar.sh --forcar   # reconstrói mesmo sem commit novo
 #
 # Ordem: busca a main -> testa o commit novo (build do Next, que confere os tipos) num build à parte
 # -> sobe a imagem nova -> confere se responde. Se o build falha, nada muda no ar. Se não responde
 # depois de subir, volta ao commit anterior. (O app não guarda dados, então não há backup.)
 set -Eeuo pipefail
 
-DIR="${DATABRIDGE_DIR:-/home/administrador/docker/movingpay-databridge}"
+DIR="${DATABRIDGE_DIR:-/home/administrador/docker/MovingPay-DataBridge}"
 RAMO="${DATABRIDGE_RAMO:-main}"
 ESTADO="${DATABRIDGE_ESTADO:-/var/lib/movingpay-databridge}"
-URL_TESTE="${DATABRIDGE_URL_TESTE:-http://127.0.0.1:8095/api/health}"
+URL_TESTE="${DATABRIDGE_URL_TESTE:-http://30.0.10.201:8095/api/health}"
 COMPOSE=(docker compose -f docker-compose.yml -f infra/servidor/docker-compose.servidor.yml)
 
 log() { echo "[$(date '+%F %T')] $*"; }

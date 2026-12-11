@@ -1,0 +1,12 @@
+# Ajustes só do servidor (monitoramento-ubuntu), somados ao docker-compose.yml:
+#   docker compose -f docker-compose.yml -f infra/servidor/docker-compose.servidor.yml up -d
+# (os scripts desta pasta já usam os dois arquivos)
+#
+# A porta fica presa ao 127.0.0.1: só o nginx do próprio servidor chega nela; o pessoal entra
+# pelo databridge.movingpay.corp. (Se o nginx for de OUTRA máquina, troque para "8095:3000".)
+# "!override" precisa do Docker Compose 2.24 ou mais novo.
+
+services:
+  app:
+    ports: !override
+      - "127.0.0.1:${DATABRIDGE_PORTA:-8095}:3000"

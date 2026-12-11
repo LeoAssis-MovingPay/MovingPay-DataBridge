@@ -1,0 +1,11 @@
+[Unit]
+Description=MovingPay DataBridge - atualiza a partir da main do GitHub
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/movingpay-databridge
+ExecStart=/bin/bash /home/administrador/docker/movingpay-databridge/infra/servidor/atualizar.sh
+TimeoutStartSec=20min

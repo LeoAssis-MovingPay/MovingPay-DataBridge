@@ -31,10 +31,11 @@ function poolOptions(kind: PoolKind): mysql.PoolOptions {
 
   return {
     host,
-    port: Number(process.env[`${prefix}_PORT`] ?? 3306),
+    port: Number(process.env[`${prefix}_PORT`] ?? 33306),
     user,
     password: envPassword(`${prefix}_PASSWORD`),
     database,
+	enableCleartextPlugin: true,
     waitForConnections: true,
     connectionLimit: Number(process.env.EDI_DB_POOL ?? 8),
     connectTimeout: Number(process.env.EDI_DB_CONNECT_TIMEOUT ?? 15000),

@@ -1,0 +1,25 @@
+# DataBridge no Docker. Local:  docker compose up -d --build   ->  http://localhost:3000
+# No servidor use também infra/servidor/docker-compose.servidor.yml (os scripts de lá já fazem isso).
+#
+# - O .env fica fora da imagem (.dockerignore) e entra aqui, na hora de rodar.
+# - Os certificados do mTLS (certs/client.pem e certs/client.key) também ficam fora da imagem e entram como volume.
+
+services:
+  app:
+    build: .
+    image: movingpay-databridge
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      EDI_API_CERT: certs/client.pem
+      EDI_API_KEY: certs/client.key
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./certs:/app/certs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

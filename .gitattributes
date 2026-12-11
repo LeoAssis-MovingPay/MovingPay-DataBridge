@@ -1,0 +1,8 @@
+# Tudo vai para o Git com final de linha LF (o servidor é Linux; .sh com CRLF não roda).
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.png binary
+*.ico binary
+*.woff binary
+*.woff2 binary

@@ -130,9 +130,10 @@ if [[ -d "$PROXY/conf.d" ]]; then
     sed -e "s#http://30.0.10.201:8095#http://$IP:$PORTA#" -e "s/databridge.movingpay.corp/$DNS/g" infra/nginx-empresa.conf.example >"$CONF"
     ok "nginx: criado $CONF"
   fi
-  NGINX=$(for n in $(docker ps --format '{{.Names}}'); do
-    docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$n" | grep -q "$PROXY" && echo "$n"
-  done | head -1)
+  NGINX=""
+  for n in $(docker ps --format '{{.Names}}'); do
+    if docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$n" | grep -qF "$PROXY"; then NGINX=$n; break; fi
+  done
   if [[ -z $NGINX ]]; then
     aviso "Não achei o container do nginx que usa $PROXY. Recarregue ele à mão: docker exec <nginx> nginx -s reload"
   elif docker exec "$NGINX" nginx -t 2>/dev/null; then

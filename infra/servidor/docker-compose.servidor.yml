@@ -2,12 +2,12 @@
 #   docker compose -f docker-compose.yml -f infra/servidor/docker-compose.servidor.yml up -d
 # (os scripts desta pasta já usam os dois arquivos)
 #
-# A porta fica no IP do servidor (30.0.10.201), igual ao Saúde: o nginx roda no container de
-# /home/administrador/docker/proxy e chega no app por http://30.0.10.201:8095 (de dentro de um container,
-# 127.0.0.1 é o próprio container). O pessoal entra por https://databridge.movingpay.corp.
+# Igual ao "web" do Saúde ("8080:80"): sem IP na frente, o Docker publica em todas as interfaces (IPv4 e IPv6),
+# e o monitor-nginx (container em /home/administrador/docker/proxy) chega no app por http://30.0.10.201:8095.
+# O pessoal entra por https://databridge.movingpay.corp.
 # "!override" precisa do Docker Compose 2.24 ou mais novo.
 
 services:
   app:
     ports: !override
-      - "${DATABRIDGE_IP:-30.0.10.201}:${DATABRIDGE_PORTA:-8095}:3000"
+      - "${DATABRIDGE_PORTA:-8095}:3000"

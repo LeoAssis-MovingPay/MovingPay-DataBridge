@@ -5,6 +5,7 @@ import { eventos, mensagemDeErro, registrar } from "@/lib/registro";
 import { verificarSaude, type Saude } from "@/lib/saude";
 import { escreverJson, lerConfig, lerJson, pastaDados, REGRAS, type ConfigAlertas, type IdRegra, type Severidade } from "@/lib/alertas/config";
 import { modoApi, perguntarGrok, registrarContatoGrok, registrarRespostaGrok, tokenGrok } from "@/lib/alertas/grok";
+import { mensagemIncidente, mensagemResumo, mensagemTeste, thread as textoThread } from "@/lib/alertas/mensagens";
 import { enviarSlack, mencoesPlantao, statusSlack } from "@/lib/alertas/slack";
 
 export type Incidente = {
@@ -47,7 +48,6 @@ const ARQUIVO = () => join(pastaDados(), "alertas-estado.json");
 const g = globalThis as unknown as { __databridgeMotor?: { rodando: boolean; status: StatusMotor["ultimaAvaliacao"] } };
 const runtime = (g.__databridgeMotor ??= { rodando: false, status: null });
 
-const EMOJI: Record<Severidade, string> = { critico: "🔴", alto: "🟠", medio: "🟡", info: "🔵" };
 const NOME_SEV: Record<Severidade, string> = { critico: "Crítico", alto: "Alto", medio: "Médio", info: "Info" };
 
 function lerEstado(): Estado {
@@ -224,18 +224,13 @@ async function condicoesEdi(cfg: ConfigAlertas): Promise<Condicao[]> {
 
 // ---------- mensagens ----------
 
+function nomeRegra(id: IdRegra) {
+  return REGRAS.find((d) => d.id === id)?.nome ?? id;
+}
+
 function blocos(i: Incidente, cfg: ConfigAlertas, mencionar: boolean) {
-  const mencoes = mencionar ? mencoesPlantao() : "";
-  const linhas = [
-    `*${EMOJI[i.severidade]} ${NOME_SEV[i.severidade]} · ${i.titulo}*`,
-    i.detalhe,
-    i.contexto ? `_Grok: ${i.contexto}_` : "",
-    `<${cfg.urlPainel}/alertas|Abrir no painel>${mencoes ? `   ${mencoes}` : ""}`,
-  ].filter(Boolean);
-  return {
-    texto: `${EMOJI[i.severidade]} ${i.titulo}`,
-    blocos: [{ type: "section", text: { type: "mrkdwn", text: linhas.join("\n") } }],
-  };
+  const m = mensagemIncidente({ ...i, nomeRegra: nomeRegra(i.regra) }, cfg.urlPainel, mencionar ? mencoesPlantao() : "");
+  return { texto: m.texto, blocos: m.blocos };
 }
 
 async function contextoGrok(c: Condicao): Promise<string | null> {
@@ -258,7 +253,7 @@ async function avisar(i: Incidente, cfg: ConfigAlertas, texto?: string) {
     const m = blocos(i, cfg, mencionar);
     i.slackTs = await enviarSlack({ texto: m.texto, blocos: m.blocos });
   } else {
-    await enviarSlack({ texto: texto ?? `Continua: ${i.detalhe}`, thread: i.slackTs });
+    await enviarSlack({ texto: texto ?? textoThread.continua(minutos(i.abertoEm), i.detalhe), thread: i.slackTs });
   }
   i.enviado = true;
   i.ultimoAviso = new Date().toISOString();
@@ -316,7 +311,7 @@ export async function avaliarAlertas(): Promise<{ abertos: number; novos: number
         i.titulo = c.titulo;
         i.detalhe = c.detalhe;
         i.atualizadoEm = agora;
-        if (mudou && i.slackTs) await avisar(i, cfg, `Atualização: ${c.titulo}. ${c.detalhe}`).catch(() => undefined);
+        if (mudou && i.slackTs) await avisar(i, cfg, textoThread.atualizacao(c.titulo, c.detalhe)).catch(() => undefined);
       }
 
       const silenciado = i.silenciadoAte && Date.parse(i.silenciadoAte) > Date.now();
@@ -324,11 +319,11 @@ export async function avaliarAlertas(): Promise<{ abertos: number; novos: number
         await avisar(i, cfg).catch(() => undefined);
       } else if (i.enviado && !i.reconhecidoPor && !silenciado) {
         if (r.repetirMin > 0 && i.ultimoAviso && minutos(i.ultimoAviso) >= r.repetirMin) {
-          await avisar(i, cfg, `Continua há ${duracao(minutos(i.abertoEm))}: ${i.detalhe}`).catch(() => undefined);
+          await avisar(i, cfg, textoThread.continua(minutos(i.abertoEm), i.detalhe)).catch(() => undefined);
         }
         if (i.severidade === "critico" && cfg.escalarMin > 0 && !i.escalado && minutos(i.abertoEm) >= cfg.escalarMin && i.slackTs) {
           const quem = mencoesPlantao();
-          await enviarSlack({ texto: `Ninguém reconheceu em ${duracao(cfg.escalarMin)}. ${quem}`.trim(), thread: i.slackTs }).catch(() => undefined);
+          await enviarSlack({ texto: textoThread.escalado(cfg.escalarMin, quem), thread: i.slackTs }).catch(() => undefined);
           i.escalado = true;
         }
       }
@@ -352,7 +347,7 @@ export async function avaliarAlertas(): Promise<{ abertos: number; novos: number
       if (!pontual) registrar("ok", "alertas", `Resolvido: ${i.titulo} (durou ${duracao(minutos(i.abertoEm))})`);
       const trocouDeMarco = i.regra === "certificado" && [...vistas].some((k) => k.startsWith("cert:"));
       if (!pontual && !regraDesligada && !trocouDeMarco && cfg.avisarResolvido && i.slackTs) {
-        await enviarSlack({ texto: `✅ Resolvido depois de ${duracao(minutos(i.abertoEm))}.`, thread: i.slackTs }).catch(() => undefined);
+        await enviarSlack({ texto: textoThread.resolvido(minutos(i.abertoEm)), thread: i.slackTs }).catch(() => undefined);
       }
     }
 
@@ -382,17 +377,17 @@ function fatosDoResumo(e: Estado): string {
   ].join("\n");
 }
 
-async function enviarResumo(cfg: ConfigAlertas, e: Estado, data: string, fatos: string, texto: string | null) {
-  await enviarSlack({
-    texto: "Resumo da manhã do DataBridge",
-    blocos: [
-      {
-        type: "section",
-        text: { type: "mrkdwn", text: `*☀️ Resumo da manhã · ${data.split("-").reverse().join("/")}*\n${texto ?? fatos.split("\n").map((l) => `• ${l}`).join("\n")}` },
-      },
-      { type: "context", elements: [{ type: "mrkdwn", text: `<${cfg.urlPainel}/alertas|Abrir alertas> · <${cfg.urlPainel}/monitoramento|Monitoramento>` }] },
-    ],
+async function enviarResumo(cfg: ConfigAlertas, e: Estado, data: string, _fatos: string, texto: string | null) {
+  const desde = Date.now() - 86_400_000;
+  const m = mensagemResumo({
+    data,
+    textoGrok: texto,
+    abertos: Object.values(e.abertos).map((i) => ({ severidade: i.severidade, titulo: i.titulo, abertoEm: i.abertoEm })),
+    resolvidos: e.resolvidos.filter((i) => i.resolvidoEm && Date.parse(i.resolvidoEm) >= desde).map((i) => i.titulo),
+    erros: eventos(500).filter((ev) => ev.nivel === "erro" && Date.parse(ev.em) >= desde).length,
+    urlPainel: cfg.urlPainel,
   });
+  await enviarSlack({ texto: m.texto, blocos: m.blocos });
   e.ultimoResumo = data;
   e.resumoPendente = null;
 }
@@ -449,7 +444,7 @@ export async function receberContexto(chave: string, texto: string) {
   i.aguardandoGrok = false;
   salvarEstado(e);
   registrarRespostaGrok(true);
-  if (i.slackTs) await enviarSlack({ texto: `🤖 Grok: ${i.contexto}`, thread: i.slackTs }).catch(() => undefined);
+  if (i.slackTs) await enviarSlack({ texto: textoThread.grok(i.contexto), thread: i.slackTs }).catch(() => undefined);
 }
 
 export async function receberResumo(texto: string) {
@@ -471,7 +466,7 @@ export async function reconhecer(chave: string, quem: string) {
   i.reconhecidoEm = new Date().toISOString();
   salvarEstado(e);
   registrar("info", "alertas", `${quem} reconheceu: ${i.titulo}`);
-  if (i.slackTs) await enviarSlack({ texto: `👀 ${quem} está olhando.`, thread: i.slackTs }).catch(() => undefined);
+  if (i.slackTs) await enviarSlack({ texto: textoThread.reconhecido(quem), thread: i.slackTs }).catch(() => undefined);
 }
 
 export async function silenciar(chave: string, minutosSilencio: number, quem: string) {
@@ -481,11 +476,11 @@ export async function silenciar(chave: string, minutosSilencio: number, quem: st
   i.silenciadoAte = new Date(Date.now() + minutosSilencio * 60_000).toISOString();
   salvarEstado(e);
   registrar("info", "alertas", `${quem} silenciou por ${duracao(minutosSilencio)}: ${i.titulo}`);
-  if (i.slackTs) await enviarSlack({ texto: `🔕 Silenciado por ${duracao(minutosSilencio)} (${quem}).`, thread: i.slackTs }).catch(() => undefined);
+  if (i.slackTs) await enviarSlack({ texto: textoThread.silenciado(minutosSilencio, quem), thread: i.slackTs }).catch(() => undefined);
 }
 
 export async function testarSlack(quem: string) {
-  await enviarSlack({ texto: `🧪 Teste do DataBridge Alertas, pedido por ${quem}. Se chegou aqui, o envio está funcionando.` });
+  await enviarSlack(mensagemTeste(quem, lerConfig().urlPainel));
 }
 
 export async function testarGrok(): Promise<string> {

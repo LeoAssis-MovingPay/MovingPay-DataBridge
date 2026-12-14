@@ -6,12 +6,14 @@ import type { ConfigAlertas, ConfigRegra, DefinicaoRegra, Destino, IdRegra, Seve
 import type { StatusGrok } from "@/lib/alertas/grok";
 import type { Incidente, StatusMotor } from "@/lib/alertas/motor";
 import type { StatusSlack } from "@/lib/alertas/slack";
+import { PreviaSlack, type ExemploSlack } from "@/components/PreviaSlack";
 
 type Props = {
   config: ConfigAlertas;
   regras: DefinicaoRegra[];
   incidentes: { abertos: Incidente[]; resolvidos: Incidente[] };
   status: { slack: StatusSlack; grok: StatusGrok; motor: StatusMotor; regrasAtivas: number };
+  exemplos: ExemploSlack[];
 };
 
 const SEV: { id: Severidade; nome: string }[] = [
@@ -49,7 +51,7 @@ function Pilula({ tom, children }: { tom: string; children: React.ReactNode }) {
   );
 }
 
-export function PainelAlertas({ config, regras, incidentes, status }: Props) {
+export function PainelAlertas({ config, regras, incidentes, status, exemplos }: Props) {
   const router = useRouter();
   const [cfg, setCfg] = useState(config);
   const [salvando, setSalvando] = useState(false);
@@ -373,6 +375,7 @@ export function PainelAlertas({ config, regras, incidentes, status }: Props) {
         <p className="nota">Cada alerta vira um incidente: uma mensagem só, atualizações na thread e ✅ quando resolve. Repetir = 0 avisa uma vez só.</p>
       </section>
 
+      <div className="alr-dupla">
       <section className="mon-cartao alr-geral">
         <h3>Envio</h3>
         <label>
@@ -422,6 +425,8 @@ export function PainelAlertas({ config, regras, incidentes, status }: Props) {
           <input type="url" value={cfg.urlPainel} onChange={(e) => setCfg({ ...cfg, urlPainel: e.target.value })} className="alr-url" />
         </label>
       </section>
+        <PreviaSlack exemplos={exemplos} />
+      </div>
 
       <div className="alr-salvar">
         <button type="button" className="mon-botao alr-primario" disabled={!alterado || salvando} onClick={() => void salvar()}>

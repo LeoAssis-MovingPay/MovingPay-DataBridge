@@ -155,9 +155,7 @@ function janela(filtro: FiltroVendas) {
   return janelaCivil(filtro.periodo);
 }
 
-async function agregarNoReplica(filtro: FiltroVendas, customerIds: number[]): Promise<AggRow[]> {
-  if (!filtro.customerId && customerIds.length === 0) return [];
-
+function filtroTransacoes(filtro: FiltroVendas, customerIds: number[]) {
   const { inicio, fim } = janela(filtro);
   const condicoes = [
     "t.status = 'APPR'",
@@ -183,19 +181,47 @@ async function agregarNoReplica(filtro: FiltroVendas, customerIds: number[]): Pr
     condicoes.push("t.card_brand = ?");
     params.push(filtro.bandeira);
   }
+  return { where: condicoes.join(" AND "), params };
+}
 
-  return query<AggRow>(
-    `SELECT
-       t.customers_id,
-       COUNT(*) AS vendas,
+const SQL_TOTAIS = `COUNT(*) AS vendas,
        SUM(CASE WHEN IFNULL(t.resolucao_adquirente, 0) = 1 THEN 1 ELSE 0 END) AS conciliadas,
        SUM(IFNULL(t.amount, 0)) AS valor,
-       SUM(CASE WHEN IFNULL(t.resolucao_adquirente, 0) = 1 THEN IFNULL(t.amount, 0) ELSE 0 END) AS valor_conciliado
+       SUM(CASE WHEN IFNULL(t.resolucao_adquirente, 0) = 1 THEN IFNULL(t.amount, 0) ELSE 0 END) AS valor_conciliado`;
+
+async function agregarNoReplica(filtro: FiltroVendas, customerIds: number[]): Promise<AggRow[]> {
+  if (!filtro.customerId && customerIds.length === 0) return [];
+  const { where, params } = filtroTransacoes(filtro, customerIds);
+  return query<AggRow>(
+    `SELECT t.customers_id, ${SQL_TOTAIS}
      FROM transactions t
-     WHERE ${condicoes.join(" AND ")}
+     WHERE ${where}
      GROUP BY t.customers_id`,
     params,
   );
+}
+
+export type TotalVendas = { chave: string; vendas: number; conciliadas: number; percentual: number; valor: number };
+
+async function agregarPor(
+  filtro: FiltroVendas,
+  customerIds: number[],
+  coluna: "DATE_FORMAT(t.start_date, '%Y-%m-%d')" | "t.card_brand",
+): Promise<TotalVendas[]> {
+  if (!filtro.customerId && customerIds.length === 0) return [];
+  const { where, params } = filtroTransacoes(filtro, customerIds);
+  const rows = await query<{ chave: string } & Omit<AggRow, "customers_id">>(
+    `SELECT ${coluna} AS chave, ${SQL_TOTAIS}
+     FROM transactions t
+     WHERE ${where}
+     GROUP BY ${coluna}`,
+    params,
+  );
+  return rows.map((r) => {
+    const vendas = n(r.vendas);
+    const conciliadas = n(r.conciliadas);
+    return { chave: String(r.chave ?? ""), vendas, conciliadas, percentual: percentual(conciliadas, vendas), valor: n(r.valor) };
+  });
 }
 
 async function listarNaoConciliadasInterno(filtro: FiltroVendas): Promise<VendaNaoConciliada[]> {
@@ -380,7 +406,11 @@ async function montarVendasInterno(filtro: FiltroVendas) {
 
   const subs = await listarSubadquirentes();
   const ids = filtro.customerId ? [filtro.customerId] : subs.map((s) => s.id);
-  const agg = await agregarNoReplica(filtro, ids);
+  const [agg, porDia, porBandeira] = await Promise.all([
+    agregarNoReplica(filtro, ids),
+    agregarPor(filtro, ids, "DATE_FORMAT(t.start_date, '%Y-%m-%d')"),
+    agregarPor(filtro, ids, "t.card_brand"),
+  ]);
   const porId = new Map(agg.map((r) => [Number(r.customers_id), r]));
   const nomes = new Map(subs.map((s) => [s.id, s]));
 
@@ -406,6 +436,8 @@ async function montarVendasInterno(filtro: FiltroVendas) {
     linhas,
     consolidado: consolidar(linhas),
     subadquirentes: subs,
+    porDia: porDia.sort((x, y) => x.chave.localeCompare(y.chave)),
+    porBandeira: porBandeira.sort((x, y) => y.valor - x.valor),
   };
 }
 

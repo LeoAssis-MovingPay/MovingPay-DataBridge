@@ -424,3 +424,33 @@ export const montarDashboardEdi = cache((periodo: Periodo, customerId?: number) 
 export function invalidarCacheDashboard() {
   dashMemo.invalidar();
 }
+
+export type CelulaMatriz = { dia: string; concluidos: number; erros: number };
+export type MatrizChegada = { dias: string[]; porId: Record<number, CelulaMatriz[]> };
+
+async function matrizChegadaInterna(ate: string, customerId?: number): Promise<MatrizChegada> {
+  const dias = Array.from({ length: 14 }, (_, i) => somarDias(ate, i - 13));
+  const pontos = await statsSerie({ de: dias[0], ate }, customerId);
+  const porId: Record<number, CelulaMatriz[]> = {};
+  const idx = new Map(dias.map((d, i) => [d, i]));
+  for (const p of pontos) {
+    const i = idx.get(p.dia);
+    if (i == null) continue;
+    porId[p.id] ??= dias.map((dia) => ({ dia, concluidos: 0, erros: 0 }));
+    porId[p.id][i] = { dia: p.dia, concluidos: p.concluidos, erros: p.erros };
+  }
+  return { dias, porId };
+}
+
+const matrizMemo = memoTtl(
+  120_000,
+  (ate: string, customerId?: number) => `${ate}:${customerId ?? "todos"}`,
+  matrizChegadaInterna,
+  { nome: "Matriz de chegada (14 dias)" },
+);
+
+/** Últimos 14 dias até `ate`, por subadquirente: concluídos e erros de cada dia (Arquivos EDI e Subadquirentes). */
+export const matrizChegada = cache(async (ate: string, customerId?: number) => {
+  await connection();
+  return matrizMemo(ate, customerId);
+});

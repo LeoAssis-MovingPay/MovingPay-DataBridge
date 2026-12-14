@@ -15,6 +15,7 @@ const GRUPOS: { titulo: string; links: LinkNav[] }[] = [
     titulo: "EDI",
     links: [
       { href: "/", label: "Visão geral", ico: "dashboard" },
+      { href: "/arquivos", label: "Arquivos EDI", ico: "arquivos" },
       { href: "/subadquirentes", label: "Subadquirentes", ico: "subs" },
       { href: "/vendas", label: "Vendas", ico: "vendas" },
     ],

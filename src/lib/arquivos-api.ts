@@ -1,3 +1,4 @@
+import { registrar } from "@/lib/registro";
 import { connection } from "next/server";
 import { cache } from "react";
 import { claimsParaDiagnostico, getBackofficeSessao } from "@/lib/backoffice-token";
@@ -247,6 +248,11 @@ export async function listarArquivosDoPeriodo(
   } catch (erro) {
     if (!(erro instanceof ArquivosApiError)) throw erro;
     if (erro.status === 401) api401Ate = Date.now() + 10 * 60_000;
+    registrar(
+      "aviso",
+      "api-backoffice",
+      `GET /api/v3/arquivos falhou, usando clientes.arquivos${erro.status === 401 ? " (nova tentativa em 10 min)" : ""}: ${erro.message.slice(0, 200)}`,
+    );
     return { arquivos: await listarArquivosBanco(periodo, customerId), doBanco: true, erroApi: erro };
   }
 }

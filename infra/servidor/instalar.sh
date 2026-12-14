@@ -100,6 +100,7 @@ passo "5/7 Build e subida no Docker (primeira vez leva alguns minutos)"
 docker build --quiet --target builder -t movingpay-databridge-verifica . >/dev/null || erro "O build falhou. Nada foi para o ar."
 ok "build passou"
 C=(docker compose -f docker-compose.yml -f infra/servidor/docker-compose.servidor.yml)
+export GIT_COMMIT="$(git rev-parse --short HEAD)"
 "${C[@]}" up -d --build --remove-orphans
 for _ in $(seq 1 30); do
   curl -fsS -o /dev/null "http://$IP:$PORTA/api/health" && break

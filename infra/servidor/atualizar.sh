@@ -54,6 +54,7 @@ if ! docker build --quiet --target builder -t movingpay-databridge-verifica . >/
 fi
 
 log "subindo imagem nova..."
+export GIT_COMMIT="$(git rev-parse --short HEAD)"
 if ! "${COMPOSE[@]}" up -d --build --remove-orphans; then
   log "ERRO ao subir ${novo:0:7}."
   echo "$novo" >"$ESTADO/falhou"

@@ -1,6 +1,7 @@
 import mysql from "mysql2/promise";
+import { mensagemDeErro, registrar } from "@/lib/registro";
 
-type PoolKind = "customer" | "auth";
+export type PoolKind = "customer" | "auth";
 
 const pools: Partial<Record<PoolKind, mysql.Pool>> = {};
 
@@ -60,14 +61,64 @@ export class DbUnavailableError extends Error {
   }
 }
 
+const ORIGEM: Record<PoolKind, string> = { customer: "banco · réplica", auth: "banco · auth" };
+const LENTA_MS = 5000;
+
 async function queryPool<T>(kind: PoolKind, sql: string, params: unknown[]): Promise<T[]> {
+  const inicio = performance.now();
   try {
     const [rows] = await getPool(kind).query(sql, params);
+    const ms = performance.now() - inicio;
+    if (ms > LENTA_MS) {
+      registrar("aviso", ORIGEM[kind], `Consulta lenta: ${sql.replace(/\s+/g, " ").trim().slice(0, 120)}`, ms);
+    }
     return rows as T[];
   } catch (error) {
+    registrar("erro", ORIGEM[kind], mensagemDeErro(error instanceof DbUnavailableError ? error.cause : error), performance.now() - inicio);
     if (error instanceof DbUnavailableError) throw error;
     throw new DbUnavailableError(error);
   }
+}
+
+export type InfoBanco = {
+  kind: PoolKind;
+  configurado: boolean;
+  host: string;
+  porta: number;
+  database: string;
+  alvo: string;
+  limite: number;
+  emUso: number | null;
+  abertas: number | null;
+};
+
+/** O que a tela de monitoramento mostra de cada conexão (sem senha nem usuário completo). */
+export function infoBanco(kind: PoolKind): InfoBanco {
+  const prefix = kind === "auth" ? "EDI_DB_AUTH" : "EDI_DB";
+  const user = process.env[`${prefix}_USER`]?.replace(/^["']|["']$/g, "") ?? "";
+  const pool = pools[kind] as unknown as
+    | { pool?: { _allConnections?: { length: number }; _freeConnections?: { length: number } } }
+    | undefined;
+  const todas = pool?.pool?._allConnections?.length;
+  const livres = pool?.pool?._freeConnections?.length;
+  return {
+    kind,
+    configurado: Boolean(process.env[`${prefix}_HOST`] && user && process.env[`${prefix}_DATABASE`]),
+    host: process.env[`${prefix}_HOST`] ?? "",
+    porta: Number(process.env[`${prefix}_PORT`] ?? 33306),
+    database: process.env[`${prefix}_DATABASE`] ?? "",
+    alvo: user.includes("#") ? user.slice(user.indexOf("#") + 1) : "",
+    limite: Number(process.env.EDI_DB_POOL ?? 8),
+    emUso: todas != null && livres != null ? todas - livres : null,
+    abertas: todas ?? null,
+  };
+}
+
+/** `SELECT 1` cronometrado, pelo mesmo pool que o app usa. */
+export async function pingBanco(kind: PoolKind): Promise<number> {
+  const inicio = performance.now();
+  await queryPool(kind, "SELECT 1", []);
+  return performance.now() - inicio;
 }
 
 /** Customer / ebdb — `acquirer_list`, `movimento_edi`. */

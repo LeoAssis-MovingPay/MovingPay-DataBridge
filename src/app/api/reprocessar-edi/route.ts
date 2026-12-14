@@ -1,3 +1,4 @@
+import { mensagemDeErro, registrar } from "@/lib/registro";
 import { BackofficeHttpError } from "@/lib/backoffice-http";
 import { DbUnavailableError } from "@/lib/db";
 import { normalizarPeriodo } from "@/lib/periodo";
@@ -40,8 +41,10 @@ export async function POST(request: Request) {
 
   try {
     const resultado = await reprocessarEdisEmMassa({ periodo, customerId, ids });
+    registrar("info", "reprocessar", `Reprocessamento pedido (${de}${ate !== de ? ` a ${ate}` : ""}${ids?.length ? `, ${ids.length} arquivo(s)` : ""})`);
     return Response.json({ ok: true, ...resultado });
   } catch (erro) {
+    registrar("erro", "reprocessar", `PUT /api/v3/arquivos/reprocessar falhou: ${mensagemDeErro(erro)}`);
     if (erro instanceof BackofficeHttpError) {
       return Response.json({ ok: false, erro: erro.message }, { status: erro.status && erro.status < 500 ? erro.status : 502 });
     }

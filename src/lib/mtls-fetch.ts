@@ -1,3 +1,4 @@
+import { mensagemDeErro, registrar } from "@/lib/registro";
 import { existsSync, readFileSync } from "node:fs";
 import https from "node:https";
 import { resolve } from "node:path";
@@ -101,7 +102,10 @@ export async function fetchComMtls(
         });
       },
     );
-    req.on("error", reject);
+    req.on("error", (erro) => {
+      registrar("erro", "api-backoffice", `${method} ${alvo.pathname}: ${mensagemDeErro(erro)}`);
+      reject(erro);
+    });
     if (init.body) req.write(init.body);
     req.end();
   });

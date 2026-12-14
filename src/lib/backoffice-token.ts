@@ -1,3 +1,4 @@
+import { registrar } from "@/lib/registro";
 import { fetchComMtls } from "@/lib/mtls-fetch";
 
 export type TokenClaims = {
@@ -105,6 +106,7 @@ export async function getBackofficeSessao(): Promise<{ token: string; claims: To
   }
 
   if (status < 200 || status >= 300) {
+    registrar("erro", "keycloak", `Token client_credentials recusado (${status}): ${text.slice(0, 160)}`);
     throw new Error(`Token Keycloak ${status}: ${text.slice(0, 220)}`);
   }
 
@@ -120,6 +122,7 @@ export async function getBackofficeSessao(): Promise<{ token: string; claims: To
   }
 
   const claims = decodificarClaims(json.access_token);
+  registrar("info", "keycloak", `Token client_credentials renovado (expira em ${Math.round(Number(json.expires_in ?? 60) / 60)} min)`);
   cache = {
     accessToken: json.access_token,
     claims,
@@ -131,4 +134,9 @@ export async function getBackofficeSessao(): Promise<{ token: string; claims: To
 export async function getBackofficeToken(): Promise<string> {
   const sessao = await getBackofficeSessao();
   return sessao.token;
+}
+
+/** Quando o token em cache expira (ms epoch), para a tela de monitoramento. */
+export function tokenExpiraEm(): number | null {
+  return cache?.expiresAt ?? null;
 }

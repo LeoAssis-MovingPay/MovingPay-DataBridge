@@ -28,6 +28,9 @@
 /certs/*.crt
 /certs/*.pem
 
+# config e incidentes dos alertas (servidor)
+/dados/
+
 # debug
 npm-debug.log*
 yarn-debug.log*

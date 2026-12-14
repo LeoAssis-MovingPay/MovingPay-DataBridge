@@ -1,3 +1,4 @@
+import { memoTtl } from "@/lib/memo";
 import { registrar } from "@/lib/registro";
 import { connection } from "next/server";
 import { cache } from "react";
@@ -161,16 +162,11 @@ async function pagina(periodo: Periodo, page: number): Promise<{ linhas: Arquivo
 export const listarArquivosApi = cache(async (periodo: Periodo, customerId?: number): Promise<ArquivoApi[]> => {
   await connection();
 
-  const todos: ArquivoApi[] = [];
-  let page = 1;
-  let lastPage = 1;
-
-  do {
-    const lote = await pagina(periodo, page);
-    todos.push(...lote.linhas);
-    lastPage = lote.lastPage;
-    page += 1;
-  } while (page <= lastPage && page <= 20);
+  // Primeira página diz quantas há; as outras vão em paralelo (antes era uma por vez).
+  const primeira = await pagina(periodo, 1);
+  const ultima = Math.min(primeira.lastPage, 20);
+  const resto = ultima > 1 ? await Promise.all(Array.from({ length: ultima - 1 }, (_, i) => pagina(periodo, i + 2))) : [];
+  const todos: ArquivoApi[] = [...primeira.linhas, ...resto.flatMap((l) => l.linhas)];
 
   return todos.filter(
     (a) =>
@@ -235,10 +231,20 @@ export const listarArquivosBanco = cache(async (periodo: Periodo, customerId?: n
 
 let api401Ate = 0;
 
-export async function listarArquivosDoPeriodo(
-  periodo: Periodo,
-  customerId?: number,
-): Promise<{ arquivos: ArquivoApi[]; doBanco: boolean; erroApi: ArquivosApiError | null }> {
+type ResultadoArquivos = { arquivos: ArquivoApi[]; doBanco: boolean; erroApi: ArquivosApiError | null };
+
+const arquivosMemo = memoTtl(
+  60_000,
+  (periodo: Periodo, customerId?: number) => `${periodo.de}:${periodo.ate}:${customerId ?? "todos"}`,
+  listarArquivosDoPeriodoInterno,
+  { nome: "Lista de arquivos" },
+);
+
+export async function listarArquivosDoPeriodo(periodo: Periodo, customerId?: number): Promise<ResultadoArquivos> {
+  return arquivosMemo(periodo, customerId);
+}
+
+async function listarArquivosDoPeriodoInterno(periodo: Periodo, customerId?: number): Promise<ResultadoArquivos> {
   if (Date.now() < api401Ate) {
     return { arquivos: await listarArquivosBanco(periodo, customerId), doBanco: true, erroApi: null };
   }

@@ -416,6 +416,7 @@ const dashMemo = memoTtl(
   60_000,
   (periodo: Periodo, customerId?: number) => `${periodo.de}:${periodo.ate}:${customerId ?? "todos"}`,
   montarDashboardEdiInterno,
+  { nome: "Dashboard EDI" },
 );
 
 export const montarDashboardEdi = cache((periodo: Periodo, customerId?: number) => dashMemo(periodo, customerId));

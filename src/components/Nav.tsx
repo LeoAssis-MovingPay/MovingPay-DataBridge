@@ -23,6 +23,7 @@ const GRUPOS: { titulo: string; links: LinkNav[] }[] = [
     titulo: "Sistema",
     links: [
       { href: "/monitoramento", label: "Monitoramento", ico: "monitor" },
+      { href: "/alertas", label: "Alertas", ico: "alerta" },
       { href: "/fontes", label: "Inventário", ico: "fontes" },
     ],
   },
@@ -42,7 +43,7 @@ function NavLinks() {
           <span className="navbar-grupo-titulo">{grupo.titulo}</span>
           {grupo.links.map((link) => {
             const ativo = link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
-            const destino = link.href === "/monitoramento" || link.href === "/fontes" ? link.href : `${link.href}${qs}`;
+            const destino = link.href === "/monitoramento" || link.href === "/alertas" || link.href === "/fontes" ? link.href : `${link.href}${qs}`;
             return (
               <Link key={link.href} href={destino} className="navbar-link" data-ativo={ativo ? "sim" : "nao"}>
                 <IcoNav id={link.ico} />

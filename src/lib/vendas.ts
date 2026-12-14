@@ -1,3 +1,4 @@
+import { memoTtl } from "@/lib/memo";
 import { connection } from "next/server";
 import { cache } from "react";
 import { getBackofficeJson, linhasAdonis, BackofficeHttpError } from "@/lib/backoffice-http";
@@ -68,8 +69,7 @@ function codigoMysql(erro: unknown): string {
   return "";
 }
 
-export const listarBandeiras = cache(async (): Promise<OpcaoFiltro[]> => {
-  await connection();
+async function listarBandeirasInterno(): Promise<OpcaoFiltro[]> {
   try {
     const json = await getBackofficeJson("/api/v3/bandeiras", new URLSearchParams({ agruparPorBandeira: "0" }));
     const nomes = new Set<string>();
@@ -102,10 +102,9 @@ export const listarBandeiras = cache(async (): Promise<OpcaoFiltro[]> => {
     if (codigoMysql(erro) === "ER_BAD_FIELD_ERROR" || codigoMysql(erro) === "ER_NO_SUCH_TABLE") return [];
     throw erro;
   }
-});
+}
 
-export const listarAdquirentesParametro = cache(async (): Promise<OpcaoFiltro[]> => {
-  await connection();
+async function listarAdquirentesParametroInterno(): Promise<OpcaoFiltro[]> {
   try {
     const json = await getBackofficeJson(
       "/api/v3/parametros/adquirentes",
@@ -142,7 +141,7 @@ export const listarAdquirentesParametro = cache(async (): Promise<OpcaoFiltro[]>
     if (codigoMysql(erro) === "ER_BAD_FIELD_ERROR" || codigoMysql(erro) === "ER_NO_SUCH_TABLE") return [];
     throw erro;
   }
-});
+}
 
 type AggRow = {
   customers_id: number;
@@ -199,8 +198,7 @@ async function agregarNoReplica(filtro: FiltroVendas, customerIds: number[]): Pr
   );
 }
 
-export const listarNaoConciliadas = cache(async (filtro: FiltroVendas): Promise<VendaNaoConciliada[]> => {
-  await connection();
+async function listarNaoConciliadasInterno(filtro: FiltroVendas): Promise<VendaNaoConciliada[]> {
   if (!filtro.customerId) return [];
 
   const { inicio, fim } = janela(filtro);
@@ -283,7 +281,7 @@ export const listarNaoConciliadas = cache(async (filtro: FiltroVendas): Promise<
       }),
     };
   });
-});
+}
 
 type ArquivoEdiDia = {
   referencia: string;
@@ -378,8 +376,7 @@ function consolidar(linhas: LinhaVenda[]): ConsolidadoVendas {
   };
 }
 
-export const montarVendas = cache(async (filtro: FiltroVendas) => {
-  await connection();
+async function montarVendasInterno(filtro: FiltroVendas) {
 
   const subs = await listarSubadquirentes();
   const ids = filtro.customerId ? [filtro.customerId] : subs.map((s) => s.id);
@@ -410,6 +407,30 @@ export const montarVendas = cache(async (filtro: FiltroVendas) => {
     consolidado: consolidar(linhas),
     subadquirentes: subs,
   };
+}
+
+const listarBandeirasMemo = memoTtl(600000, () => "bandeiras", listarBandeirasInterno, { nome: "Catálogo de bandeiras" });
+export const listarBandeiras = cache(async () => {
+  await connection();
+  return listarBandeirasMemo();
+});
+
+const listarAdquirentesParametroMemo = memoTtl(600000, () => "adquirentes", listarAdquirentesParametroInterno, { nome: "Catálogo de adquirentes" });
+export const listarAdquirentesParametro = cache(async () => {
+  await connection();
+  return listarAdquirentesParametroMemo();
+});
+
+const listarNaoConciliadasMemo = memoTtl(60000, (filtro: FiltroVendas) => JSON.stringify(filtro), listarNaoConciliadasInterno, { nome: "Vendas não conciliadas" });
+export const listarNaoConciliadas = cache(async (filtro: FiltroVendas) => {
+  await connection();
+  return listarNaoConciliadasMemo(filtro);
+});
+
+const montarVendasMemo = memoTtl(60000, (filtro: FiltroVendas) => JSON.stringify(filtro), montarVendasInterno, { nome: "Vendas" });
+export const montarVendas = cache(async (filtro: FiltroVendas) => {
+  await connection();
+  return montarVendasMemo(filtro);
 });
 
 export { brl } from "@/lib/format";

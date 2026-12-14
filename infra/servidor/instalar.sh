@@ -80,7 +80,8 @@ fi
 chmod 600 .env
 grep -q "PREENCHER" .env && erro "Ainda há campos PREENCHER em $DIR/.env. Preencha e rode de novo."
 ok ".env completo"
-mkdir -p certs
+mkdir -p certs dados
+chown 1000:1000 dados
 if [[ -f certs/client.pem && -f certs/client.key ]]; then
   chown -R 1000:1000 certs && chmod 700 certs && chmod 600 certs/*
   ok "certificados do mTLS em certs/"

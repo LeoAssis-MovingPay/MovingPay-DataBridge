@@ -24,7 +24,7 @@ ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 ENV AUTH_TRUST_HOST=true
 
-RUN mkdir -p .next && chown node:node .next
+RUN mkdir -p .next dados && chown node:node .next dados
 COPY --from=builder --chown=node:node /app/public ./public
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static

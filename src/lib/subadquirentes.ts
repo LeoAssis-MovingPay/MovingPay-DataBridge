@@ -58,6 +58,6 @@ const listarSubadquirentesInterno = async (): Promise<Subadquirente[]> => {
   }
 };
 
-const subsMemo = memoTtl(60_000, () => "subs", listarSubadquirentesInterno);
+const subsMemo = memoTtl(60_000, () => "subs", listarSubadquirentesInterno, { nome: "Subadquirentes" });
 
 export const listarSubadquirentes = cache(() => subsMemo());

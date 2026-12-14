@@ -55,6 +55,7 @@ fi
 
 log "subindo imagem nova..."
 export GIT_COMMIT="$(git rev-parse --short HEAD)"
+mkdir -p dados && chown 1000:1000 dados   # volume dos alertas (usuário node do container)
 if ! "${COMPOSE[@]}" up -d --build --remove-orphans; then
   log "ERRO ao subir ${novo:0:7}."
   echo "$novo" >"$ESTADO/falhou"

@@ -332,10 +332,25 @@ export function verificarSaude(opts: { forcar?: boolean } = {}): Promise<Saude> 
 export function iniciarMonitor(): void {
   if (g.__databridgeMonitor) return;
   registrar("info", "app", `DataBridge iniciado (versão ${process.env.APP_VERSION || "dev"})`);
-  const rodar = () => {
-    verificarSaude().catch((erro) => registrar("erro", "app", `Checagem de saúde falhou: ${mensagemDeErro(erro)}`));
+  const rodar = async () => {
+    try {
+      await verificarSaude();
+    } catch (erro) {
+      registrar("erro", "app", `Checagem de saúde falhou: ${mensagemDeErro(erro)}`);
+    }
+    // Os alertas rodam numa rota (contexto de requisição), porque as consultas de EDI exigem isso no Next.
+    try {
+      const r = await fetch(`http://127.0.0.1:${process.env.PORT || 3000}/api/alertas/avaliar`, {
+        method: "POST",
+        headers: { "x-databridge-interno": process.env.AUTH_SECRET ?? "" },
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!r.ok) registrar("aviso", "alertas", `Avaliação devolveu HTTP ${r.status}`);
+    } catch (erro) {
+      registrar("aviso", "alertas", `Não consegui chamar a avaliação de alertas: ${mensagemDeErro(erro)}`);
+    }
   };
-  setTimeout(rodar, 5_000).unref?.();
-  g.__databridgeMonitor = setInterval(rodar, INTERVALO_MS);
+  setTimeout(() => void rodar(), 5_000).unref?.();
+  g.__databridgeMonitor = setInterval(() => void rodar(), INTERVALO_MS);
   g.__databridgeMonitor.unref?.();
 }

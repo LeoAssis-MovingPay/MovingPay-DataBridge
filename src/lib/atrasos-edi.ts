@@ -169,7 +169,7 @@ async function listarHorariosInterno(customerId?: number): Promise<HorariosEdi> 
   }
 }
 
-const horariosMemo = memoTtl(300_000, (customerId?: number) => String(customerId ?? "todos"), listarHorariosInterno);
+const horariosMemo = memoTtl(300_000, (customerId?: number) => String(customerId ?? "todos"), listarHorariosInterno, { nome: "Horários de EDI" });
 
 export function listarHorariosEdi(customerId?: number): Promise<HorariosEdi> {
   return comTempo(horariosMemo(customerId), 2500, { porAcquirer: new Map(), porCliente: new Map() });

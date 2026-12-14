@@ -17,7 +17,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     authorized({ auth: sessao, request }) {
       const path = request.nextUrl.pathname;
-      if (path.startsWith("/api/auth") || path === "/login" || path === "/api/health" || path === "/api/alertas/avaliar") return true;
+      if (path.startsWith("/api/auth") || path === "/login" || path === "/api/health" || path === "/api/alertas/avaliar" || path.startsWith("/api/v1/")) return true;
       if (!keycloakPronto()) return true;
       if (!sessao?.user) return false;
       const role = roleObrigatoria();

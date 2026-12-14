@@ -111,7 +111,7 @@ export function PainelAlertas({ config, regras, incidentes, status }: Props) {
           <div className="mon-cartao-topo">
             <div>
               <h3>Slack</h3>
-              <code>conversa em grupo · app DataBridge Alertas</code>
+              <code>app DataBridge Alertas</code>
             </div>
             <Pilula tom={!slack.configurado ? "neutro" : slack.ultimoEnvio && !slack.ultimoEnvio.ok ? "erro" : "ok"}>
               {!slack.configurado ? "Não configurado" : slack.ultimoEnvio && !slack.ultimoEnvio.ok ? "Falhando" : "Pronto"}
@@ -119,8 +119,14 @@ export function PainelAlertas({ config, regras, incidentes, status }: Props) {
           </div>
           <dl className="mon-linhas">
             <div>
-              <dt>Quem recebe</dt>
-              <dd>{slack.destinatarios ? `${slack.destinatarios} pessoa${slack.destinatarios > 1 ? "s" : ""}` : "SLACK_USUARIOS vazio"}</dd>
+              <dt>Onde chega</dt>
+              <dd>
+                {slack.canal
+                  ? `grupo ${slack.canal}`
+                  : slack.destinatarios
+                    ? `conversa com ${slack.destinatarios} pessoa${slack.destinatarios > 1 ? "s" : ""}`
+                    : "SLACK_CANAL ou SLACK_USUARIOS vazio"}
+              </dd>
             </div>
             <div>
               <dt>Plantão (menção nos críticos)</dt>
@@ -142,19 +148,41 @@ export function PainelAlertas({ config, regras, incidentes, status }: Props) {
           <div className="mon-cartao-topo">
             <div>
               <h3>Grok</h3>
-              <code>{grok.modelo ?? "sem modelo"}</code>
+              <code>{grok.modo === "api" ? `API · ${grok.modelo}` : grok.modo === "servidor" ? "Grok Bot do servidor" : "desligado"}</code>
             </div>
-            <Pilula tom={!grok.configurado ? "neutro" : grok.ultimaResposta && !grok.ultimaResposta.ok ? "aviso" : "ok"}>
-              {!grok.configurado ? "Não configurado" : grok.ultimaResposta && !grok.ultimaResposta.ok ? "Falhou por último" : "Pronto"}
+            <Pilula
+              tom={
+                grok.modo === "desligado"
+                  ? "neutro"
+                  : grok.modo === "servidor" && (!grok.ultimoContato || Date.parse(grok.ultimoContato) < agora - 10 * 60_000)
+                    ? "aviso"
+                    : grok.ultimaResposta && !grok.ultimaResposta.ok
+                      ? "aviso"
+                      : "ok"
+              }
+            >
+              {grok.modo === "desligado"
+                ? "Não configurado"
+                : grok.modo === "servidor" && !grok.ultimoContato
+                  ? "Sem contato ainda"
+                  : grok.modo === "servidor" && Date.parse(grok.ultimoContato ?? "") < agora - 10 * 60_000
+                    ? "Sem contato há +10 min"
+                    : "Conectado"}
             </Pilula>
           </div>
           <dl className="mon-linhas">
+            {grok.modo === "servidor" ? (
+              <div>
+                <dt>Último contato do bot</dt>
+                <dd>{grok.ultimoContato ? quando(grok.ultimoContato) : "ainda não chamou"}</dd>
+              </div>
+            ) : null}
             <div>
-              <dt>Última resposta</dt>
+              <dt>Último texto recebido</dt>
               <dd data-tom={grok.ultimaResposta ? (grok.ultimaResposta.ok ? "ok" : "aviso") : "neutro"}>
                 {grok.ultimaResposta
-                  ? `${quando(grok.ultimaResposta.em)} · ${grok.ultimaResposta.ok ? `${grok.ultimaResposta.ms} ms` : grok.ultimaResposta.erro}`
-                  : "nenhuma ainda"}
+                  ? `${quando(grok.ultimaResposta.em)}${grok.ultimaResposta.ok ? (grok.ultimaResposta.ms ? ` · ${grok.ultimaResposta.ms} ms` : "") : ` · ${grok.ultimaResposta.erro}`}`
+                  : "nenhum ainda"}
               </dd>
             </div>
             <div>
@@ -162,13 +190,17 @@ export function PainelAlertas({ config, regras, incidentes, status }: Props) {
               <dd>resumo do incidente e linhas do log</dd>
             </div>
             <div>
-              <dt>Se falhar</dt>
-              <dd>o alerta sai com o texto padrão</dd>
+              <dt>Se não responder</dt>
+              <dd>o alerta sai igual; o contexto chega depois na thread</dd>
             </div>
           </dl>
-          <button type="button" className="mon-botao" disabled={!grok.configurado || ocupado === "grok"} onClick={() => void chamar("/api/alertas/teste", "POST", { alvo: "grok" }, "grok")}>
-            {ocupado === "grok" ? "Perguntando…" : "Testar Grok"}
-          </button>
+          {grok.modo === "api" ? (
+            <button type="button" className="mon-botao" disabled={ocupado === "grok"} onClick={() => void chamar("/api/alertas/teste", "POST", { alvo: "grok" }, "grok")}>
+              {ocupado === "grok" ? "Perguntando…" : "Testar Grok"}
+            </button>
+          ) : (
+            <p className="nota">O bot chama <code>/api/v1/alertas/pendentes</code> com o token do .env (contrato em docs/grok-alertas.md).</p>
+          )}
         </section>
 
         <section className="mon-cartao">

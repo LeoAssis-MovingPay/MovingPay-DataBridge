@@ -1,32 +1,59 @@
 import { mensagemDeErro, registrar } from "@/lib/registro";
 
 /**
- * Grok (ou qualquer endpoint compatível com /chat/completions) para escrever o contexto dos alertas.
- * Só recebe o resumo do incidente e linhas do log, nunca dados de cliente.
- * .env:
+ * Grok para escrever o contexto dos alertas e o resumo da manhã. Dois jeitos:
+ * - Grok Bot no servidor (padrão): DATABRIDGE_TOKEN_GROK no .env; o bot busca GET /api/v1/alertas/pendentes
+ *   e devolve o texto (contrato em docs/grok-alertas.md). O alerta nunca espera o Grok: o contexto chega na thread.
+ * - API: o DataBridge chama um endpoint /chat/completions.
+ * Só vai o resumo do incidente e linhas do log, nunca dados de cliente.
+ * .env (modo API):
  *   GROK_API_URL=https://.../v1/chat/completions   (endpoint do Grok Bot ou da API)
  *   GROK_API_KEY=...
  *   GROK_MODEL=...                                  (o nome do modelo que o endpoint usa)
  */
 
 export type StatusGrok = {
+  /** "servidor": o Grok Bot do servidor busca os pendentes na API do DataBridge (como no painel de Saúde).
+   *  "api": o DataBridge chama um endpoint /chat/completions. */
+  modo: "servidor" | "api" | "desligado";
   configurado: boolean;
   modelo: string | null;
   ultimaResposta: { em: string; ok: boolean; ms?: number; erro?: string } | null;
+  ultimoContato: string | null;
 };
 
-type Global = { __databridgeGrok?: StatusGrok["ultimaResposta"] };
+type Global = { __databridgeGrok?: StatusGrok["ultimaResposta"]; __databridgeGrokContato?: string };
 const g = globalThis as unknown as Global;
+
+/** Token que o Grok Bot do servidor usa para falar com o DataBridge (DATABRIDGE_TOKEN_GROK). */
+export function tokenGrok(): string {
+  return (process.env.DATABRIDGE_TOKEN_GROK ?? "").replace(/^["']|["']$/g, "").trim();
+}
+
+export function modoApi(): boolean {
+  return Boolean(env("GROK_API_URL") && env("GROK_MODEL"));
+}
+
+export function registrarContatoGrok() {
+  g.__databridgeGrokContato = new Date().toISOString();
+}
+
+export function registrarRespostaGrok(ok: boolean, erro?: string) {
+  g.__databridgeGrok = { em: new Date().toISOString(), ok, erro };
+}
 
 function env(k: string) {
   return (process.env[k] ?? "").replace(/^["']|["']$/g, "").trim();
 }
 
 export function statusGrok(): StatusGrok {
+  const modo = modoApi() ? "api" : tokenGrok() ? "servidor" : "desligado";
   return {
-    configurado: Boolean(env("GROK_API_URL") && env("GROK_MODEL")),
-    modelo: env("GROK_MODEL") || null,
+    modo,
+    configurado: modo !== "desligado",
+    modelo: modo === "api" ? env("GROK_MODEL") : null,
     ultimaResposta: g.__databridgeGrok ?? null,
+    ultimoContato: g.__databridgeGrokContato ?? null,
   };
 }
 
@@ -38,7 +65,7 @@ const SISTEMA =
 
 /** Devolve o texto do Grok ou `null` (desligado, erro ou demora): quem chama segue com o texto padrão. */
 export async function perguntarGrok(pergunta: string, maxTokens = 160): Promise<string | null> {
-  if (!statusGrok().configurado) return null;
+  if (!modoApi()) return null;
   const inicio = performance.now();
   try {
     const r = await fetch(env("GROK_API_URL"), {

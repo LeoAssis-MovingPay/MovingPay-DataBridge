@@ -4,8 +4,8 @@ import { lerPeriodo } from "@/lib/periodo";
 import { eventos, mensagemDeErro, registrar } from "@/lib/registro";
 import { verificarSaude, type Saude } from "@/lib/saude";
 import { escreverJson, lerConfig, lerJson, pastaDados, REGRAS, type ConfigAlertas, type IdRegra, type Severidade } from "@/lib/alertas/config";
-import { perguntarGrok } from "@/lib/alertas/grok";
-import { enviarSlack, plantao, statusSlack } from "@/lib/alertas/slack";
+import { modoApi, perguntarGrok, registrarContatoGrok, registrarRespostaGrok, tokenGrok } from "@/lib/alertas/grok";
+import { enviarSlack, mencoesPlantao, statusSlack } from "@/lib/alertas/slack";
 
 export type Incidente = {
   chave: string;
@@ -20,6 +20,8 @@ export type Incidente = {
   slackTs?: string;
   enviado: boolean;
   escalado?: boolean;
+  /** Esperando o Grok Bot do servidor buscar e devolver o contexto. */
+  aguardandoGrok?: boolean;
   reconhecidoPor?: string;
   reconhecidoEm?: string;
   silenciadoAte?: string;
@@ -32,6 +34,8 @@ type Estado = {
   /** Quando cada condição foi vista pela primeira vez (para "há X min"). */
   vistoDesde: Record<string, string>;
   ultimoResumo: string | null;
+  /** Resumo da manhã esperando o texto do Grok Bot (até 15 min; depois sai com os fatos). */
+  resumoPendente: { data: string; fatos: string; desde: string } | null;
   ultimoEventoReprocessar: number;
 };
 
@@ -53,6 +57,7 @@ function lerEstado(): Estado {
     resolvidos: e?.resolvidos ?? [],
     vistoDesde: e?.vistoDesde ?? {},
     ultimoResumo: e?.ultimoResumo ?? null,
+    resumoPendente: e?.resumoPendente ?? null,
     ultimoEventoReprocessar: e?.ultimoEventoReprocessar ?? 0,
   };
 }
@@ -220,7 +225,7 @@ async function condicoesEdi(cfg: ConfigAlertas): Promise<Condicao[]> {
 // ---------- mensagens ----------
 
 function blocos(i: Incidente, cfg: ConfigAlertas, mencionar: boolean) {
-  const mencoes = mencionar ? plantao().map((u) => `<@${u}>`).join(" ") : "";
+  const mencoes = mencionar ? mencoesPlantao() : "";
   const linhas = [
     `*${EMOJI[i.severidade]} ${NOME_SEV[i.severidade]} · ${i.titulo}*`,
     i.detalhe,
@@ -302,7 +307,10 @@ export async function avaliarAlertas(): Promise<{ abertos: number; novos: number
         e.abertos[c.chave] = i;
         novos += 1;
         registrar(r.severidade === "critico" ? "erro" : "aviso", "alertas", `Incidente aberto: ${c.titulo}`);
-        if (cfg.contextoGrok && r.destino !== "resumo") i.contexto = (await contextoGrok(c)) ?? undefined;
+        if (cfg.contextoGrok && r.destino !== "resumo") {
+          if (modoApi()) i.contexto = (await contextoGrok(c)) ?? undefined;
+          else if (tokenGrok()) i.aguardandoGrok = true;
+        }
       } else {
         const mudou = i.titulo !== c.titulo;
         i.titulo = c.titulo;
@@ -319,7 +327,7 @@ export async function avaliarAlertas(): Promise<{ abertos: number; novos: number
           await avisar(i, cfg, `Continua há ${duracao(minutos(i.abertoEm))}: ${i.detalhe}`).catch(() => undefined);
         }
         if (i.severidade === "critico" && cfg.escalarMin > 0 && !i.escalado && minutos(i.abertoEm) >= cfg.escalarMin && i.slackTs) {
-          const quem = plantao().map((u) => `<@${u}>`).join(" ");
+          const quem = mencoesPlantao();
           await enviarSlack({ texto: `Ninguém reconheceu em ${duracao(cfg.escalarMin)}. ${quem}`.trim(), thread: i.slackTs }).catch(() => undefined);
           i.escalado = true;
         }
@@ -362,34 +370,95 @@ export async function avaliarAlertas(): Promise<{ abertos: number; novos: number
   }
 }
 
-async function resumoDaManha(cfg: ConfigAlertas, e: Estado) {
-  if (!cfg.resumoManha || !statusSlack().configurado) return;
-  const { data, hora } = agoraSp();
-  if (hora < cfg.resumoHora || e.ultimoResumo === data) return;
-  e.ultimoResumo = data;
-
+function fatosDoResumo(e: Estado): string {
   const desde = Date.now() - 86_400_000;
   const abertos = Object.values(e.abertos);
   const resolvidos = e.resolvidos.filter((i) => i.resolvidoEm && Date.parse(i.resolvidoEm) >= desde);
   const erros = eventos(500).filter((ev) => ev.nivel === "erro" && Date.parse(ev.em) >= desde).length;
-
-  const fatos = [
+  return [
     `Abertos agora (${abertos.length}): ${abertos.map((i) => `${NOME_SEV[i.severidade]} ${i.titulo} há ${duracao(minutos(i.abertoEm))}`).join("; ") || "nenhum"}`,
     `Resolvidos nas últimas 24 h (${resolvidos.length}): ${resolvidos.map((i) => i.titulo).slice(0, 8).join("; ") || "nenhum"}`,
     `Erros no log nas últimas 24 h: ${erros}`,
   ].join("\n");
+}
 
-  const texto = cfg.contextoGrok
-    ? await perguntarGrok(`Escreva o resumo da manhã do DataBridge para o time de suporte, em até 4 frases, a partir destes fatos:\n${fatos}`, 260)
-    : null;
-
+async function enviarResumo(cfg: ConfigAlertas, e: Estado, data: string, fatos: string, texto: string | null) {
   await enviarSlack({
     texto: "Resumo da manhã do DataBridge",
     blocos: [
-      { type: "section", text: { type: "mrkdwn", text: `*☀️ Resumo da manhã · ${data.split("-").reverse().join("/")}*\n${texto ?? fatos.replace(/\n/g, "\n• ").replace(/^/, "• ")}` } },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*☀️ Resumo da manhã · ${data.split("-").reverse().join("/")}*\n${texto ?? fatos.split("\n").map((l) => `• ${l}`).join("\n")}` },
+      },
       { type: "context", elements: [{ type: "mrkdwn", text: `<${cfg.urlPainel}/alertas|Abrir alertas> · <${cfg.urlPainel}/monitoramento|Monitoramento>` }] },
     ],
   });
+  e.ultimoResumo = data;
+  e.resumoPendente = null;
+}
+
+async function resumoDaManha(cfg: ConfigAlertas, e: Estado) {
+  if (!cfg.resumoManha || !statusSlack().configurado) return;
+  const { data, hora } = agoraSp();
+  if (e.ultimoResumo === data) return;
+
+  // Esperando o Grok Bot: passou de 15 min, sai com os fatos mesmo.
+  if (e.resumoPendente?.data === data) {
+    if (minutos(e.resumoPendente.desde) >= 15) await enviarResumo(cfg, e, data, e.resumoPendente.fatos, null);
+    return;
+  }
+  if (hora < cfg.resumoHora) return;
+
+  const fatos = fatosDoResumo(e);
+  if (cfg.contextoGrok && modoApi()) {
+    const texto = await perguntarGrok(`Escreva o resumo da manhã do DataBridge para o time de suporte, em até 4 frases, a partir destes fatos:\n${fatos}`, 260);
+    await enviarResumo(cfg, e, data, fatos, texto);
+  } else if (cfg.contextoGrok && tokenGrok()) {
+    e.resumoPendente = { data, fatos, desde: new Date().toISOString() };
+  } else {
+    await enviarResumo(cfg, e, data, fatos, null);
+  }
+}
+
+// ---------- Grok Bot do servidor (contrato em docs/grok-alertas.md) ----------
+
+export function pendentesParaGrok() {
+  registrarContatoGrok();
+  const e = lerEstado();
+  return {
+    instrucoes:
+      "Para cada incidente, escreva no máximo 2 frases em português: causa mais provável e o que olhar primeiro, só com base nos fatos e no log. " +
+      "Sem markdown e sem emoji. Se não der para saber, diga isso. Para o resumo, até 4 frases a partir dos fatos.",
+    incidentes: Object.values(e.abertos)
+      .filter((i) => i.aguardandoGrok)
+      .map((i) => ({ chave: i.chave, regra: i.regra, severidade: i.severidade, titulo: i.titulo, detalhe: i.detalhe, abertoEm: i.abertoEm })),
+    resumo: e.resumoPendente ? { data: e.resumoPendente.data, fatos: e.resumoPendente.fatos } : null,
+    log: eventos(80)
+      .filter((ev) => ev.nivel === "erro" || ev.nivel === "aviso")
+      .slice(0, 20)
+      .map((ev) => ({ em: ev.em, nivel: ev.nivel, origem: ev.origem, mensagem: ev.mensagem })),
+  };
+}
+
+export async function receberContexto(chave: string, texto: string) {
+  registrarContatoGrok();
+  const e = lerEstado();
+  const i = e.abertos[chave];
+  if (!i) throw new Error("Incidente não está mais aberto.");
+  i.contexto = texto.trim().slice(0, 900);
+  i.aguardandoGrok = false;
+  salvarEstado(e);
+  registrarRespostaGrok(true);
+  if (i.slackTs) await enviarSlack({ texto: `🤖 Grok: ${i.contexto}`, thread: i.slackTs }).catch(() => undefined);
+}
+
+export async function receberResumo(texto: string) {
+  registrarContatoGrok();
+  const e = lerEstado();
+  if (!e.resumoPendente) throw new Error("Nenhum resumo pendente.");
+  await enviarResumo(lerConfig(), e, e.resumoPendente.data, e.resumoPendente.fatos, texto.trim().slice(0, 1500));
+  salvarEstado(e);
+  registrarRespostaGrok(true);
 }
 
 // ---------- ações da tela ----------
@@ -420,6 +489,9 @@ export async function testarSlack(quem: string) {
 }
 
 export async function testarGrok(): Promise<string> {
+  if (!modoApi()) {
+    throw new Error("No modo servidor quem chama é o Grok Bot: veja o último contato no cartão. Para testar, peça ao bot para rodar GET /api/v1/alertas/pendentes.");
+  }
   const r = await perguntarGrok("Responda só com: Grok funcionando, pronto para os alertas do DataBridge.", 40);
   if (!r) throw new Error("Sem resposta do Grok: veja GROK_API_URL, GROK_API_KEY e GROK_MODEL no .env.");
   return r;

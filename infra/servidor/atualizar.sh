@@ -22,7 +22,8 @@ flock -n 9 || { log "outra atualização em andamento, saindo"; exit 0; }
 
 cd "$DIR"
 git fetch --quiet origin "$RAMO"
-atual="$(git rev-parse HEAD)"
+# Compara com o que está NO AR (não com a pasta): um `git pull` manual não pode esconder um commit novo.
+atual="$(cat "$ESTADO/no-ar" 2>/dev/null || git rev-parse HEAD)"
 novo="$(git rev-parse "origin/$RAMO")"
 
 if [[ "${1:-}" != "--forcar" ]]; then

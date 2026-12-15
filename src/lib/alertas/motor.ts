@@ -130,6 +130,15 @@ function condicoesSaude(saude: Saude, cfg: ConfigAlertas, e: Estado): Condicao[]
     if (s.id === "keycloak" && r.sso.ativa && (s.status === "falha" || s.status === "degradado")) {
       out.push({ chave: "sso", regra: "sso", titulo: `${s.nome}: ${s.destaque.toLowerCase()}`, detalhe: s.legenda, esperarMin: r.sso.limite });
     }
+    if (s.id === "local" && r.sincronizacao.ativa && s.status !== "ok" && s.destaque !== "Carga inicial") {
+      out.push({
+        chave: "sincronizacao",
+        regra: "sincronizacao",
+        titulo: `Banco local: ${s.destaque.toLowerCase()}`,
+        detalhe: `${s.legenda}. As telas voltaram a ler do réplica (mais lento) até a sincronização voltar.`,
+        esperarMin: r.sincronizacao.limite,
+      });
+    }
     if (s.id === "api" && r.api.ativa && (s.status === "falha" || s.status === "degradado")) {
       out.push({
         chave: "api",

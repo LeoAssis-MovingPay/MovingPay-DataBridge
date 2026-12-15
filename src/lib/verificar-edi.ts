@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { cache } from "react";
 import { query, queryAuth } from "@/lib/db";
+import { chegadasLocal, ultimosLocal } from "@/lib/local/leitura";
 import { diasDoPeriodo, janelaEdi, somarDias, sqlDiaRef, type Periodo } from "@/lib/periodo";
 import { classificarArquivo } from "@/lib/situacao-edi";
 
@@ -361,7 +362,7 @@ export const verificarEdiDoPeriodo = cache(
 
       // Agrupado por dia e estado cru: um mes de EDI de 30 subs sao milhares de
       // linhas, e a classificacao continua no JS para nao duplicar regra.
-      const noPeriodo = await queryAuth<{
+      const noPeriodo = (await chegadasLocal(customerIds, likeParams, inicio, fim)) ?? await queryAuth<{
         customers_id: number;
         referencia: string;
         processado: number | null;
@@ -405,7 +406,7 @@ export const verificarEdiDoPeriodo = cache(
       }
 
       const limiteInferior = `${somarDias(periodo.de, -89)} 03:00:00`;
-      const ultimos = await queryAuth<{ customers_id: number; referencia: string; ultimo_recebido: string }>(
+      const ultimos = (await ultimosLocal(customerIds, likeParams, limiteInferior)) ?? await queryAuth<{ customers_id: number; referencia: string; ultimo_recebido: string }>(
         `SELECT customers_id, referencia, MAX(created_at) AS ultimo_recebido
        FROM arquivos
        WHERE customers_id IN (?)

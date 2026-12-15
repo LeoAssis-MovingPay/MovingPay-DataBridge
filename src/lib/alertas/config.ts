@@ -14,6 +14,7 @@ export type IdRegra =
   | "certificado"
   | "consultas-lentas"
   | "reprocessar"
+  | "sincronizacao"
   | "erro-persistente"
   | "conciliacao"
   | "volume";
@@ -47,6 +48,7 @@ export const REGRAS: DefinicaoRegra[] = [
   { id: "certificado", nome: "Certificado mTLS", quando: "Avisar quando faltar (e de novo com 7 e 1 dia)", unidade: "dias" },
   { id: "consultas-lentas", nome: "Consultas lentas", quando: "Consultas acima de 5 s em 15 min, mais de", unidade: "consultas" },
   { id: "reprocessar", nome: "Reprocessamento falhou", quando: "Qualquer falha ao reprocessar", unidade: "—" },
+  { id: "sincronizacao", nome: "Banco local parado", quando: "Cópia local sem sincronizar ou sem conexão por", unidade: "min" },
   { id: "erro-persistente", nome: "Erro persistente", quando: "Mesmo subadquirente falhando por", unidade: "dias", emBreve: true },
   { id: "conciliacao", nome: "Conciliação baixa", quando: "Subadquirente abaixo de", unidade: "%", emBreve: true },
   { id: "volume", nome: "Volume fora do normal", quando: "Arquivos do dia abaixo da média de 7 dias em", unidade: "%", emBreve: true },
@@ -76,6 +78,7 @@ export const PADRAO: ConfigAlertas = {
     certificado: { ativa: true, limite: 30, severidade: "alto", destino: "grupo", repetirMin: 1440 },
     "consultas-lentas": { ativa: true, limite: 10, severidade: "info", destino: "resumo", repetirMin: 0 },
     reprocessar: { ativa: false, limite: 1, severidade: "alto", destino: "grupo", repetirMin: 0 },
+    sincronizacao: { ativa: true, limite: 20, severidade: "medio", destino: "grupo", repetirMin: 120 },
     "erro-persistente": { ativa: false, limite: 3, severidade: "medio", destino: "grupo", repetirMin: 1440 },
     conciliacao: { ativa: false, limite: 80, severidade: "medio", destino: "resumo", repetirMin: 0 },
     volume: { ativa: false, limite: 50, severidade: "medio", destino: "grupo", repetirMin: 1440 },

@@ -7,7 +7,18 @@
 # O pessoal entra por https://databridge.movingpay.corp.
 # "!override" precisa do Docker Compose 2.24 ou mais novo.
 
+#
+# Banco local: o app entra também na rede "monitor_net" para falar com o container monitor-postgres
+# (DATABRIDGE_PG_URL=postgres://databridge:SENHA@monitor-postgres:5432/databridge no .env).
+
 services:
   app:
     ports: !override
       - "${DATABRIDGE_PORTA:-8095}:3000"
+    networks:
+      - default
+      - monitor_net
+
+networks:
+  monitor_net:
+    external: true

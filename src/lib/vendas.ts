@@ -8,6 +8,7 @@ import { query, queryAuth, DbUnavailableError } from "@/lib/db";
 import { janelaCivil, janelaEdi, type Periodo } from "@/lib/periodo";
 import { rotuloSituacao } from "@/lib/situacao-edi";
 import { listarSubadquirentes, type Subadquirente } from "@/lib/subadquirentes";
+import { vendasLocal, type FiltroVendasLocal } from "@/lib/local/leitura";
 
 export type FiltroVendas = {
   periodo: Periodo;
@@ -189,8 +190,21 @@ const SQL_TOTAIS = `COUNT(*) AS vendas,
        SUM(IFNULL(t.amount, 0)) AS valor,
        SUM(CASE WHEN IFNULL(t.resolucao_adquirente, 0) = 1 THEN IFNULL(t.amount, 0) ELSE 0 END) AS valor_conciliado`;
 
+/** Mesmo filtro, para o resumo diário do banco local (cobre os últimos 31 dias). */
+function filtroLocal(filtro: FiltroVendas, customerIds: number[]): FiltroVendasLocal {
+  return {
+    de: filtro.periodo.de,
+    ate: filtro.periodo.ate,
+    customerIds: filtro.customerId ? [filtro.customerId] : customerIds,
+    codigoAdquirente: filtro.codigoAdquirente ? String(filtro.codigoAdquirente) : undefined,
+    bandeira: filtro.bandeira || undefined,
+  };
+}
+
 async function agregarNoReplica(filtro: FiltroVendas, customerIds: number[]): Promise<AggRow[]> {
   if (!filtro.customerId && customerIds.length === 0) return [];
+  const local = await vendasLocal(filtroLocal(filtro, customerIds), "cliente");
+  if (local) return local.map(({ chave, ...r }) => ({ customers_id: Number(chave), ...r }));
   const { where, params } = filtroTransacoes(filtro, customerIds);
   return query<AggRow>(
     `SELECT t.customers_id, ${SQL_TOTAIS}
@@ -210,7 +224,7 @@ async function agregarPor(
 ): Promise<TotalVendas[]> {
   if (!filtro.customerId && customerIds.length === 0) return [];
   const { where, params } = filtroTransacoes(filtro, customerIds);
-  const rows = await query<{ chave: string } & Omit<AggRow, "customers_id">>(
+  const rows = (await vendasLocal(filtroLocal(filtro, customerIds), coluna === "t.card_brand" ? "bandeira" : "dia")) ?? await query<{ chave: string } & Omit<AggRow, "customers_id">>(
     `SELECT ${coluna} AS chave, ${SQL_TOTAIS}
      FROM transactions t
      WHERE ${where}

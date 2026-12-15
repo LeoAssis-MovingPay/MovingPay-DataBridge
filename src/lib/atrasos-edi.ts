@@ -1,5 +1,6 @@
 import { resolveAcquirer } from "@/lib/acquirers";
 import { DbUnavailableError, query, queryAuth } from "@/lib/db";
+import { arquivosAbertosLocal } from "@/lib/local/leitura";
 import { memoTtl } from "@/lib/memo";
 import { horaSaoPaulo, hojeSaoPaulo, janelaEdi, somarDias, sqlDiaRef, type Periodo } from "@/lib/periodo";
 import { SQL_SEM_VAZIO } from "@/lib/situacao-edi";
@@ -182,6 +183,9 @@ async function listarArquivosAbertosInterno(periodo: Periodo, customerId?: numbe
   const filtro = customerId ? "AND a.customers_id = ?" : "";
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
   const diaRef = `${sqlDiaRef("a.created_at")} AS dia_ref`;
+
+  const local = await arquivosAbertosLocal<ArquivoAberto>(inicio, fim, customerId);
+  if (local) return local;
 
   try {
     return await queryAuth<ArquivoAberto>(

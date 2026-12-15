@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { cache } from "react";
 import { listarArquivosAbertos, listarHorariosEdi, montarAtrasosEdi } from "@/lib/atrasos-edi";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
+import { statsArquivosLocal, statsSerieLocal } from "@/lib/local/leitura";
 import { memoTtl } from "@/lib/memo";
 import { diasDoPeriodo, ehDiaUnico, janelaCivil, somarDias, type Periodo } from "@/lib/periodo";
 import { rotuloSituacao, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
@@ -121,7 +122,7 @@ async function statsArquivos(periodo: Periodo, customerId?: number): Promise<Map
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
 
   try {
-    const rows = await queryAuth<{
+    const rows = (await statsArquivosLocal(inicio, fim, customerId)) ?? await queryAuth<{
       id: number;
       nome: string | null;
       total: number;
@@ -236,7 +237,7 @@ async function statsSerie(periodo: Periodo, customerId?: number): Promise<PontoS
   const params = customerId ? [inicio, fim, customerId] : [inicio, fim];
 
   try {
-    const rows = await queryAuth<{
+    const rows = (await statsSerieLocal(inicio, fim, customerId)) ?? await queryAuth<{
       dia: string;
       id: number;
       concluidos: number;

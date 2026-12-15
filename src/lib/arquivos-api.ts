@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { cache } from "react";
 import { claimsParaDiagnostico, getBackofficeSessao } from "@/lib/backoffice-token";
 import { DbUnavailableError, queryAuth } from "@/lib/db";
+import { arquivosListaLocal } from "@/lib/local/leitura";
 import { fetchComMtls, mtlsPronto } from "@/lib/mtls-fetch";
 import { janelaCivil, type Periodo } from "@/lib/periodo";
 import { ehArquivoVazio, SQL_SEM_VAZIO } from "@/lib/situacao-edi";
@@ -192,6 +193,9 @@ export const listarArquivosBanco = cache(async (periodo: Periodo, customerId?: n
   const top = Number.isFinite(limite) && limite > 0 ? limite : 200;
   const filtro = customerId ? "AND a.customers_id = ?" : "";
   const params = customerId ? [inicio, fim, customerId, top] : [inicio, fim, top];
+
+  const local = await arquivosListaLocal(inicio, fim, top, customerId);
+  if (local) return local.map(mapear).filter((a) => ehArquivoEdi(a.referencia, a.arquivo) && !ehArquivoVazio(a.situacao));
 
   try {
     const rows = await queryAuth<Record<string, unknown>>(

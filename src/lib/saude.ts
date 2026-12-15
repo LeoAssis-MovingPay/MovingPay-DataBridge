@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { getBackofficeSessao, tokenExpiraEm } from "@/lib/backoffice-token";
 import { contagemConsultas, infoBanco, pingBanco, type PoolKind } from "@/lib/db";
 import { keycloakIssuer } from "@/lib/keycloak";
+import { localConfigurado } from "@/lib/local/pg";
+import { statusLocal } from "@/lib/local/sync";
 import { fetchComMtls, mtlsCertPath, mtlsPronto } from "@/lib/mtls-fetch";
 import { amostrar, amostras, eventos, mensagemDeErro, registrar, type EventoLog } from "@/lib/registro";
 
@@ -12,7 +14,7 @@ export type Tom = "ok" | "aviso" | "erro" | "neutro";
 export type LinhaServico = { rotulo: string; valor: string; tom?: Tom };
 
 export type Servico = {
-  id: "replica" | "auth" | "keycloak" | "api";
+  id: "replica" | "auth" | "keycloak" | "api" | "local";
   nome: string;
   alvo: string;
   status: StatusServico;
@@ -277,7 +279,7 @@ function registrarMudancas(servicos: Servico[], cert: Certificado) {
     ultimoStatus[s.id] = s.status;
     if (antes == null && s.status === "ok") continue;
     const nivel = s.status === "ok" ? "ok" : s.status === "falha" ? "erro" : "aviso";
-    registrar(nivel, s.id === "api" ? "api-backoffice" : s.id === "replica" ? "banco · réplica" : s.id === "auth" ? "banco · auth" : "keycloak",
+    registrar(nivel, s.id === "api" ? "api-backoffice" : s.id === "replica" ? "banco · réplica" : s.id === "auth" ? "banco · auth" : s.id === "local" ? "banco local" : "keycloak",
       `${s.nome} ${antes ? `${NOME_STATUS[antes]} → ` : ""}${NOME_STATUS[s.status]}: ${s.destaque}${s.status !== "ok" ? ` (${s.legenda})` : ""}`);
   }
   if (ultimoStatus.cert !== cert.status) {
@@ -289,9 +291,82 @@ function registrarMudancas(servicos: Servico[], cert: Certificado) {
   }
 }
 
+const NOME_FONTE: Record<string, string> = {
+  arquivos: "Arquivos (3 dias)",
+  "arquivos-inicial": "Carga inicial",
+  vendas: "Vendas",
+  "vendas-completa": "Vendas (31 dias)",
+  cadastro: "Cadastro",
+};
+
+function horaSp(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+}
+
+/** Banco local (cópia do réplica, sincronizada a cada 5 min). Só aparece quando DATABRIDGE_PG_URL existe. */
+async function verificarLocal(): Promise<Servico | null> {
+  if (!localConfigurado()) return null;
+  const inicio = performance.now();
+  const st = await comTimeout(statusLocal(), 8000, "Banco local");
+  const tempo = performance.now() - inicio;
+  const conexao = st.ultimas.find((u) => u.fonte === "conexão");
+  amostrar("local", conexao ? null : tempo);
+  const base = { id: "local" as const, nome: "Banco local · databridge", alvo: "Postgres (monitor-postgres)", amostras: serie("local") };
+  if (conexao) {
+    return { ...base, status: "falha", destaque: "Sem conexão", legenda: (conexao.erro ?? "").slice(0, 140), linhas: [falhas24h("banco local")] };
+  }
+  const idadeMin = st.dadosDe ? (Date.now() - Date.parse(st.dadosDe)) / 60_000 : Infinity;
+  const ultimoErro = st.ultimas.find((u) => !u.ok);
+  const linhas: LinhaServico[] = st.ultimas
+    .filter((u) => NOME_FONTE[u.fonte])
+    .map((u) => ({
+      rotulo: NOME_FONTE[u.fonte],
+      valor: u.ok ? `${horaSp(u.em)} · ${u.linhas} linhas${u.duracaoMs != null ? ` · ${ms(u.duracaoMs)}` : ""}` : `falhou às ${horaSp(u.em)}`,
+      tom: u.ok ? undefined : "erro",
+    }));
+  linhas.push({ rotulo: "Tamanho", valor: `${st.tamanhoMb ?? "?"} MB · ${st.arquivos ?? "?"} arquivos` });
+  linhas.push(falhas24h("banco local"));
+
+  if (!st.pronto) {
+    return {
+      ...base,
+      status: "degradado",
+      destaque: st.rodando && !st.dadosDe ? "Carga inicial" : "Atrasado",
+      legenda: st.rodando && !st.dadosDe ? "Copiando 100 dias de arquivos; as telas leem do réplica até terminar" : ultimoErro?.erro?.slice(0, 140) ?? "As telas estão lendo do réplica",
+      linhas,
+    };
+  }
+  return {
+    ...base,
+    status: idadeMin > 12 ? "degradado" : "ok",
+    destaque: `dados de ${horaSp(st.dadosDe)}`,
+    legenda: idadeMin > 12 ? `última sincronização há ${Math.round(idadeMin)} min` : "telas EDI e Vendas leem daqui",
+    linhas,
+  };
+}
+
 async function coletar(): Promise<Saude> {
   const cert = verificarCertificado();
-  const servicos = await Promise.all([verificarBanco("customer"), verificarBanco("auth"), verificarKeycloak(), verificarApi(cert)]);
+  const [replica, auth, keycloak, api, local] = await Promise.all([
+    verificarBanco("customer"),
+    verificarBanco("auth"),
+    verificarKeycloak(),
+    verificarApi(cert),
+    verificarLocal().catch((e): Servico => ({
+      id: "local",
+      nome: "Banco local · databridge",
+      alvo: "Postgres (monitor-postgres)",
+      status: "falha",
+      destaque: "Sem resposta",
+      legenda: mensagemDeErro(e).slice(0, 140),
+      linhas: [],
+      amostras: serie("local"),
+    })),
+  ]);
+  const servicos = [replica, auth, keycloak, api, ...(local ? [local] : [])];
   registrarMudancas(servicos, cert);
 
   const ativos = servicos.filter((s) => s.status !== "desligado");

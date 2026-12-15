@@ -48,6 +48,10 @@ const ARQUIVO = () => join(pastaDados(), "alertas-estado.json");
 const g = globalThis as unknown as { __databridgeMotor?: { rodando: boolean; status: StatusMotor["ultimaAvaliacao"] } };
 const runtime = (g.__databridgeMotor ??= { rodando: false, status: null });
 
+/** Regras de EDI leem o dashboard (consultas pesadas): no máximo a cada 5 min. As de banco/API/certificado rodam todo minuto. */
+const EDI_A_CADA_MS = 5 * 60_000;
+const ediCache = globalThis as unknown as { __databridgeEdi?: { em: number; condicoes: Condicao[] } };
+
 const NOME_SEV: Record<Severidade, string> = { critico: "Crítico", alto: "Alto", medio: "Médio", info: "Info" };
 
 function lerEstado(): Estado {
@@ -273,7 +277,14 @@ export async function avaliarAlertas(): Promise<{ abertos: number; novos: number
     const avaliadas = new Set<IdRegra>(["banco", "sso", "api", "certificado", "consultas-lentas", "reprocessar"]);
     const condicoes = condicoesSaude(saude, cfg, e);
     try {
-      condicoes.push(...(await condicoesEdi(cfg)));
+      const ultimo = ediCache.__databridgeEdi;
+      if (ultimo && Date.now() - ultimo.em < EDI_A_CADA_MS) {
+        condicoes.push(...ultimo.condicoes);
+      } else {
+        const novas = await condicoesEdi(cfg);
+        ediCache.__databridgeEdi = { em: Date.now(), condicoes: novas };
+        condicoes.push(...novas);
+      }
       avaliadas.add("geral").add("edi-faltando").add("fila-travada");
     } catch (erro) {
       registrar("aviso", "alertas", `Regras de EDI não avaliadas neste ciclo: ${mensagemDeErro(erro)}`);

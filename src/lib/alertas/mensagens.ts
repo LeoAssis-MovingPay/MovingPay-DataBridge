@@ -56,6 +56,7 @@ export function mensagemIncidente(i: DadosIncidente, urlPainel: string, mencoes 
   const desde = `${diaSp(i.abertoEm) === diaSp(new Date(agora).toISOString()) ? "" : `${diaSp(i.abertoEm)} `}${horaSp(i.abertoEm)}${min >= 1 ? ` (há ${duracao(min)})` : ""}`;
   const blocos: Bloco[] = [
     { type: "header", text: { type: "plain_text", text: curto(`${EMOJI_SEV[i.severidade]}  ${i.titulo}`, 150), emoji: true } },
+    { type: "divider" },
     {
       type: "section",
       fields: [
@@ -64,9 +65,13 @@ export function mensagemIncidente(i: DadosIncidente, urlPainel: string, mencoes 
         { type: "mrkdwn", text: `*Regra*\n${i.nomeRegra}` },
       ],
     },
-    { type: "section", text: { type: "mrkdwn", text: `📋 *O que está acontecendo*\n${curto(detalheFormatado(i.detalhe), 2800)}` } },
+    { type: "divider" },
+    { type: "section", text: { type: "mrkdwn", text: `📋 *O que está acontecendo*\n\n${curto(detalheFormatado(i.detalhe), 2800)}` } },
   ];
-  if (i.contexto) blocos.push({ type: "section", text: { type: "mrkdwn", text: `🤖 *Provável causa (Grok)*\n_${curto(i.contexto, 900)}_` } });
+  if (i.contexto) {
+    blocos.push({ type: "divider" });
+    blocos.push({ type: "section", text: { type: "mrkdwn", text: `🤖 *Provável causa (Grok)*\n\n_${curto(i.contexto, 900)}_` } });
+  }
   blocos.push({ type: "divider" });
   blocos.push({
     type: "context",
@@ -77,12 +82,14 @@ export function mensagemIncidente(i: DadosIncidente, urlPainel: string, mencoes 
 
 // ---------- respostas na thread (texto mrkdwn) ----------
 
+const LINHA = "────────────────────";
+
 export const thread = {
-  atualizacao: (titulo: string, detalhe: string) => `🔄 *Atualização*\n${titulo}\n\n${detalheFormatado(detalhe)}`,
-  continua: (min: number, detalhe: string) => `⏳ *Continua há ${duracao(min)}*\n${detalheFormatado(detalhe)}`,
-  escalado: (min: number, mencoes: string) => `🚨 *Ninguém reconheceu em ${duracao(min)}*${mencoes ? `\n${mencoes}, podem olhar?` : ""}`,
+  atualizacao: (titulo: string, detalhe: string) => `🔄 *Atualização*\n${LINHA}\n*${titulo}*\n\n${detalheFormatado(detalhe)}`,
+  continua: (min: number, detalhe: string) => `⏳ *Continua há ${duracao(min)}*\n${LINHA}\n${detalheFormatado(detalhe)}`,
+  escalado: (min: number, mencoes: string) => `🚨 *Ninguém reconheceu em ${duracao(min)}*${mencoes ? `\n${LINHA}\n${mencoes}, podem olhar?` : ""}`,
   resolvido: (min: number) => `✅ *Resolvido* depois de ${duracao(min)}.`,
-  grok: (texto: string) => `🤖 *Provável causa (Grok)*\n_${texto}_`,
+  grok: (texto: string) => `🤖 *Provável causa (Grok)*\n${LINHA}\n_${texto}_`,
   reconhecido: (quem: string) => `👀 *${quem}* está olhando.`,
   silenciado: (min: number, quem: string) => `🔕 Silenciado por ${duracao(min)} (${quem}).`,
 };
@@ -117,7 +124,8 @@ export function mensagemResumo(r: DadosResumo, agora = Date.now()): MensagemSlac
   const blocos: Bloco[] = [
     { type: "header", text: { type: "plain_text", text: `☀️  Resumo da manhã · ${r.data.split("-").reverse().slice(0, 2).join("/")}`, emoji: true } },
   ];
-  if (r.textoGrok) blocos.push({ type: "section", text: { type: "mrkdwn", text: `🤖 ${r.textoGrok}` } });
+  blocos.push({ type: "divider" });
+  if (r.textoGrok) blocos.push({ type: "section", text: { type: "mrkdwn", text: `🤖 ${r.textoGrok}` } }, { type: "divider" });
   blocos.push(
     {
       type: "section",
@@ -127,8 +135,10 @@ export function mensagemResumo(r: DadosResumo, agora = Date.now()): MensagemSlac
         { type: "mrkdwn", text: `*Erros no log (24 h)*\n${r.erros}` },
       ],
     },
-    { type: "section", text: { type: "mrkdwn", text: `📌 *Segue aberto*\n${abertos}` } },
-    { type: "section", text: { type: "mrkdwn", text: `✅ *Resolvido desde ontem*\n${resolvidos}` } },
+    { type: "divider" },
+    { type: "section", text: { type: "mrkdwn", text: `📌 *Segue aberto*\n\n${abertos}` } },
+    { type: "divider" },
+    { type: "section", text: { type: "mrkdwn", text: `✅ *Resolvido desde ontem*\n\n${resolvidos}` } },
     { type: "divider" },
     {
       type: "context",

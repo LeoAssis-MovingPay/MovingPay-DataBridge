@@ -3919,3 +3919,11 @@ a.pn-kpi:hover {
 .sk-resposta {
   font-size: 14px;
 }
+
+.sk-corpo .sk-divider {
+  margin: 6px 0;
+}
+
+.sk-section + .sk-section {
+  margin-top: 4px;
+}

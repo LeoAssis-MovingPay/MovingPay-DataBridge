@@ -453,13 +453,13 @@ export const listarAdquirentesParametro = cache(async () => {
   return listarAdquirentesParametroMemo();
 });
 
-const listarNaoConciliadasMemo = memoTtl(60000, (filtro: FiltroVendas) => JSON.stringify(filtro), listarNaoConciliadasInterno, { nome: "Vendas não conciliadas" });
+const listarNaoConciliadasMemo = memoTtl(300_000, (filtro: FiltroVendas) => JSON.stringify(filtro), listarNaoConciliadasInterno, { nome: "Vendas não conciliadas" });
 export const listarNaoConciliadas = cache(async (filtro: FiltroVendas) => {
   await connection();
   return listarNaoConciliadasMemo(filtro);
 });
 
-const montarVendasMemo = memoTtl(60000, (filtro: FiltroVendas) => JSON.stringify(filtro), montarVendasInterno, { nome: "Vendas" });
+const montarVendasMemo = memoTtl(300_000, (filtro: FiltroVendas) => JSON.stringify(filtro), montarVendasInterno, { nome: "Vendas" });
 export const montarVendas = cache(async (filtro: FiltroVendas) => {
   await connection();
   return montarVendasMemo(filtro);

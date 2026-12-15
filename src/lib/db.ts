@@ -63,12 +63,38 @@ export class DbUnavailableError extends Error {
 
 const ORIGEM: Record<PoolKind, string> = { customer: "banco · réplica", auth: "banco · auth" };
 const LENTA_MS = 5000;
+const JANELA_MS = 15 * 60_000;
+
+/** Últimas consultas por banco (fora o SELECT 1 do monitoramento), para a contagem no Monitoramento. */
+const historico = (globalThis as unknown as { __databridgeConsultas?: Record<PoolKind, { em: number; ms: number }[]> }).__databridgeConsultas ??= {
+  customer: [],
+  auth: [],
+};
+
+function anotar(kind: PoolKind, sql: string, ms: number) {
+  if (sql === "SELECT 1") return;
+  const lista = historico[kind];
+  const agora = Date.now();
+  lista.push({ em: agora, ms });
+  while (lista.length && lista[0].em < agora - JANELA_MS) lista.shift();
+}
+
+export function contagemConsultas(kind: PoolKind): { total: number; lentas: number; segundos: number } {
+  const desde = Date.now() - JANELA_MS;
+  const lista = historico[kind].filter((c) => c.em >= desde);
+  return {
+    total: lista.length,
+    lentas: lista.filter((c) => c.ms > LENTA_MS).length,
+    segundos: Math.round(lista.reduce((s, c) => s + c.ms, 0) / 1000),
+  };
+}
 
 async function queryPool<T>(kind: PoolKind, sql: string, params: unknown[]): Promise<T[]> {
   const inicio = performance.now();
   try {
     const [rows] = await getPool(kind).query(sql, params);
     const ms = performance.now() - inicio;
+    anotar(kind, sql, ms);
     if (ms > LENTA_MS) {
       registrar("aviso", ORIGEM[kind], `Consulta lenta: ${sql.replace(/\s+/g, " ").trim().slice(0, 120)}`, ms);
     }

@@ -234,7 +234,7 @@ let api401Ate = 0;
 type ResultadoArquivos = { arquivos: ArquivoApi[]; doBanco: boolean; erroApi: ArquivosApiError | null };
 
 const arquivosMemo = memoTtl(
-  60_000,
+  180_000,
   (periodo: Periodo, customerId?: number) => `${periodo.de}:${periodo.ate}:${customerId ?? "todos"}`,
   listarArquivosDoPeriodoInterno,
   { nome: "Lista de arquivos" },

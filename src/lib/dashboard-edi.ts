@@ -412,8 +412,9 @@ async function montarDashboardEdiInterno(periodo: Periodo, customerId?: number) 
   return { verificacao, cards, consolidado, serie, atrasos: atrasos.itens };
 }
 
+// 5 min: o EDI muda devagar e cada montagem são ~14 consultas no réplica. Vencido, entrega o anterior e recalcula atrás.
 const dashMemo = memoTtl(
-  60_000,
+  300_000,
   (periodo: Periodo, customerId?: number) => `${periodo.de}:${periodo.ate}:${customerId ?? "todos"}`,
   montarDashboardEdiInterno,
   { nome: "Dashboard EDI" },
@@ -443,7 +444,7 @@ async function matrizChegadaInterna(ate: string, customerId?: number): Promise<M
 }
 
 const matrizMemo = memoTtl(
-  120_000,
+  600_000,
   (ate: string, customerId?: number) => `${ate}:${customerId ?? "todos"}`,
   matrizChegadaInterna,
   { nome: "Matriz de chegada (14 dias)" },

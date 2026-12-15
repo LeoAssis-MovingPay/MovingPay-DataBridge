@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { getBackofficeSessao, tokenExpiraEm } from "@/lib/backoffice-token";
-import { infoBanco, pingBanco, type PoolKind } from "@/lib/db";
+import { contagemConsultas, infoBanco, pingBanco, type PoolKind } from "@/lib/db";
 import { keycloakIssuer } from "@/lib/keycloak";
 import { fetchComMtls, mtlsCertPath, mtlsPronto } from "@/lib/mtls-fetch";
 import { amostrar, amostras, eventos, mensagemDeErro, registrar, type EventoLog } from "@/lib/registro";
@@ -49,7 +49,7 @@ export type Saude = {
   eventos: EventoLog[];
 };
 
-const CACHE_MS = 15_000;
+const CACHE_MS = 30_000;
 const INTERVALO_MS = 60_000;
 const DIA_MS = 86_400_000;
 
@@ -111,6 +111,7 @@ async function verificarBanco(kind: PoolKind): Promise<Servico> {
     const tempo = await comTimeout(pingBanco(kind), 20_000, "SELECT 1");
     amostrar(id, tempo);
     const depois = infoBanco(kind);
+    const q = contagemConsultas(kind);
     return {
       ...base,
       status: tempo > 3000 ? "degradado" : "ok",
@@ -118,6 +119,11 @@ async function verificarBanco(kind: PoolKind): Promise<Servico> {
       legenda: "SELECT 1 agora",
       linhas: [
         { rotulo: "Pool", valor: depois.emUso != null ? `${depois.emUso} de ${depois.limite} em uso` : `até ${depois.limite}` },
+        {
+          rotulo: "Consultas (15 min)",
+          valor: `${q.total}${q.lentas ? ` · ${q.lentas} lenta${q.lentas > 1 ? "s" : ""}` : ""}${q.segundos ? ` · ${q.segundos} s no banco` : ""}`,
+          tom: q.lentas > 5 ? "aviso" : undefined,
+        },
         falhas24h(origem),
       ],
       amostras: serie(id),
